@@ -36,3 +36,5 @@ use the editor.
 - Tile and payment colors are design tokens in `src/styles.css`; components map a stored color key to a static class. Why: Tailwind cannot see dynamic class names.
 - The shop's product list ships as `src/lib/pos/catalog.json` (generated from the owner's spreadsheet, loaded lazily) and is merged into local data once per `CATALOG_VERSION` by `installCatalog`; bump the version when the file is replaced. Why: every device gets the list offline without overwriting local edits.
 - A product has one main `barcode` plus optional `extraBarcodes`; always match codes through `hasBarcode`/`productBarcodes`. Why: suppliers reuse one product under several barcodes.
+- Stock changes only inside `completeSale` (and explicit edits/imports); read it through `stockOf`, which treats a missing value as zero. Why: one place decides what a sale does to inventory.
+- `installCatalog` only fills fields a previously installed catalog product lacks (matched by its `k<index>` id). Why: a new catalog version must not overwrite prices or stock changed on the device.

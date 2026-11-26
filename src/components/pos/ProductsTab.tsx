@@ -2,10 +2,19 @@ import { FileUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { formatMoney, hasBarcode, normalizeText, productBarcodes, round2 } from "@/lib/pos/logic";
+import {
+  formatMoney,
+  hasBarcode,
+  normalizeText,
+  productBarcodes,
+  round2,
+  round4,
+  stockOf,
+  stockValue,
+} from "@/lib/pos/logic";
 import { newId, updatePos, usePos } from "@/lib/pos/store";
 import { TILE_COLORS, type Product, type TileColor } from "@/lib/pos/types";
-import { parsePrice } from "@/lib/pos/import";
+import { parseNumber, parsePrice } from "@/lib/pos/import";
 import { ImportDialog } from "./ImportDialog";
 import { Btn, Field, Modal, TILE_CLASS, inputClass } from "./ui";
 
@@ -14,14 +23,18 @@ export function ProductsTab() {
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   const [importing, setImporting] = useState(false);
+  const [onlyOut, setOnlyOut] = useState(false);
 
   const categoryName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const q = normalizeText(search);
+  const outCount = useMemo(() => products.filter((p) => stockOf(p) <= 0).length, [products]);
+  const value = useMemo(() => stockValue(products), [products]);
   const list = products.filter(
     (p) =>
-      !q ||
-      normalizeText(p.name).includes(q) ||
-      productBarcodes(p).some((code) => code.includes(q)),
+      (!onlyOut || stockOf(p) <= 0) &&
+      (!q ||
+        normalizeText(p.name).includes(q) ||
+        productBarcodes(p).some((code) => code.includes(q))),
   );
 
   const remove = (p: Product) => {
@@ -46,9 +59,25 @@ export function ProductsTab() {
           <FileUp className="size-5" /> Εισαγωγή από CSV/Excel
         </Btn>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {list.length} από {products.length} προϊόντα
-      </p>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p className="text-sm text-muted-foreground">
+          {list.length} από {products.length} προϊόντα · Αξία στοκ (σε τιμές αγοράς):{" "}
+          <span className="font-bold text-foreground">{formatMoney(value)}</span>
+        </p>
+        <button
+          type="button"
+          aria-pressed={onlyOut}
+          onClick={() => setOnlyOut((v) => !v)}
+          className={cn(
+            "ml-auto h-11 rounded-xl border px-4 text-sm font-semibold transition",
+            onlyOut
+              ? "border-destructive bg-destructive text-destructive-foreground"
+              : "border-border bg-card hover:bg-accent",
+          )}
+        >
+          Χωρίς στοκ ({outCount})
+        </button>
+      </div>
 
       <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
         {list.slice(0, 300).map((p) => (
@@ -60,6 +89,12 @@ export function ProductsTab() {
                 {categoryName.get(p.categoryId) ?? "—"}
                 {p.barcode && ` · ${p.barcode}`}
                 {p.extraBarcodes?.length ? ` (+${p.extraBarcodes.length})` : ""}
+              </p>
+              <p className="truncate text-sm tabular-nums text-muted-foreground">
+                <span className={cn("font-semibold", stockOf(p) <= 0 && "text-destructive")}>
+                  Στοκ {stockOf(p)}
+                </span>
+                {p.cost !== undefined && ` · Αγορά ${formatMoney(p.cost)}`}
               </p>
             </div>
             <span className="shrink-0 font-bold tabular-nums">{formatMoney(p.price)}</span>
@@ -109,6 +144,10 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
   const [name, setName] = useState(product?.name ?? "");
   const [barcode, setBarcode] = useState(product ? productBarcodes(product).join(", ") : "");
   const [price, setPrice] = useState(product ? String(product.price).replace(".", ",") : "");
+  const [stock, setStock] = useState(product ? String(stockOf(product)) : "0");
+  const [cost, setCost] = useState(
+    product?.cost !== undefined ? String(product.cost).replace(".", ",") : "",
+  );
   const [category, setCategory] = useState(
     categories.find((c) => c.id === product?.categoryId)?.name ?? categories[0]?.name ?? "",
   );
@@ -120,6 +159,16 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
     const codes = [...new Set(barcode.split(/[\s,;]+/).filter(Boolean))];
     const amount = parsePrice({ text: price, value: price });
     const catName = category.trim();
+    const units = stock.trim() ? parseNumber({ text: stock, value: stock }) : 0;
+    const bought = cost.trim() ? parsePrice({ text: cost, value: cost }) : undefined;
+    if (units === null) {
+      toast.error("Το στοκ δεν είναι έγκυρο.");
+      return;
+    }
+    if (bought === null) {
+      toast.error("Η τιμή αγοράς δεν είναι έγκυρη.");
+      return;
+    }
     if (!cleanName) {
       toast.error("Γράψτε το όνομα του προϊόντος.");
       return;
@@ -149,6 +198,8 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
         barcode: codes[0] ?? "",
         ...(codes.length > 1 ? { extraBarcodes: codes.slice(1) } : {}),
         price: round2(amount),
+        stock: units,
+        ...(bought !== undefined ? { cost: round4(bought) } : {}),
         categoryId: cat.id,
         color,
       };
@@ -187,6 +238,25 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
             <input
               value={price}
               onChange={(e) => setPrice(e.target.value)}
+              inputMode="decimal"
+              placeholder="0,00"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Στοκ (τεμάχια)">
+            <input
+              value={stock}
+              onChange={(e) => setStock(e.target.value)}
+              inputMode="text"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Τιμή αγοράς (€)">
+            <input
+              value={cost}
+              onChange={(e) => setCost(e.target.value)}
               inputMode="decimal"
               placeholder="0,00"
               className={inputClass}

@@ -17,6 +17,8 @@ export const checkPin = (pin: string) => pin === ADMIN_PIN;
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+export const round4 = (n: number) => Math.round((n + Number.EPSILON) * 10000) / 10000;
+
 const moneyFormat = new Intl.NumberFormat("el-GR", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -75,6 +77,19 @@ export const productBarcodes = (p: Product): string[] =>
 export const hasBarcode = (p: Product, code: string) =>
   code !== "" && (p.barcode === code || (p.extraBarcodes ?? []).includes(code));
 
+export const stockOf = (p: Product) => p.stock ?? 0;
+
+/** Message for the cashier when the receipt asks for more than is on hand; the sale still goes on. */
+export function stockWarning(product: Product, qtyInCart: number): string | null {
+  const stock = stockOf(product);
+  if (stock >= qtyInCart) return null;
+  return stock <= 0 ? `Χωρίς στοκ: ${product.name}` : `Στοκ μόνο ${stock}: ${product.name}`;
+}
+
+/** What the goods on hand cost to buy; products with negative stock count as none. */
+export const stockValue = (products: Product[]) =>
+  round2(products.reduce((sum, p) => sum + Math.max(stockOf(p), 0) * (p.cost ?? 0), 0));
+
 export interface SaleInput {
   payment: PaymentMethod;
   customerId?: string;
@@ -114,8 +129,16 @@ export function completeSale(
     );
   }
 
+  const sold = new Map<string, number>();
+  for (const line of state.cart)
+    sold.set(line.productId, (sold.get(line.productId) ?? 0) + line.qty);
+
   return {
     ...state,
+    products: state.products.map((p) => {
+      const qty = sold.get(p.id);
+      return qty === undefined ? p : { ...p, stock: stockOf(p) - qty };
+    }),
     customers,
     cart: [],
     receipts: [...state.receipts, receipt],
@@ -245,6 +268,10 @@ export function applyImport(
       barcode ? hasBarcode(p, barcode) : normalizeText(p.name) === normalizeText(name),
     );
     const existing = index >= 0 ? products[index] : undefined;
+    const extra = {
+      ...(row.stock !== undefined ? { stock: row.stock } : {}),
+      ...(row.cost !== undefined ? { cost: round4(row.cost) } : {}),
+    };
     if (existing) {
       products[index] = {
         ...existing,
@@ -252,6 +279,7 @@ export function applyImport(
         price: round2(row.price),
         barcode: existing.barcode || barcode,
         categoryId: row.category.trim() ? categoryId(row.category) : existing.categoryId,
+        ...extra,
       };
       updated++;
     } else {
@@ -264,6 +292,7 @@ export function applyImport(
         price: round2(row.price),
         categoryId: catId,
         color: TILE_COLORS[colorIndex] ?? "slate",
+        ...extra,
       });
       added++;
     }
@@ -278,6 +307,7 @@ const DEMO_CATEGORY = /^cat-(coffee|drinks|cigs|misc)$/;
  * Puts the shop's own product list on the device, once per version. The sample
  * products are removed; products the user already has (same name) are kept as
  * they are, and a barcode already in use is not given to a second product.
+ * Products from an earlier version only get the stock and purchase price they lack.
  */
 export function installCatalog(state: PosState, catalog: Catalog, version: number): PosState {
   if ((state.catalogVersion ?? 0) >= version) return state;
@@ -288,6 +318,7 @@ export function installCatalog(state: PosState, catalog: Catalog, version: numbe
   const names = new Set(products.map((p) => normalizeText(p.name)));
   const usedCodes = new Set(products.flatMap(productBarcodes));
   const categoryIds = new Map(categories.map((c) => [normalizeText(c.name), c.id]));
+  const installedAt = new Map(products.map((p, i) => [p.id, i]));
 
   const catalogCategory = catalog.categories.map((name, index) => {
     const known = categoryIds.get(normalizeText(name));
@@ -297,7 +328,17 @@ export function installCatalog(state: PosState, catalog: Catalog, version: numbe
     return { id, position: categories.push({ id, name }) - 1 };
   });
 
-  catalog.products.forEach(([name, price, categoryIndex, barcodes], index) => {
+  catalog.products.forEach(([name, price, categoryIndex, barcodes, stock, cost], index) => {
+    const at = installedAt.get(`k${index}`);
+    const installed = at === undefined ? undefined : products[at];
+    if (at !== undefined && installed) {
+      products[at] = {
+        ...installed,
+        ...(installed.stock === undefined && stock !== undefined ? { stock } : {}),
+        ...(installed.cost === undefined && cost !== undefined ? { cost } : {}),
+      };
+      return;
+    }
     const category = catalogCategory[categoryIndex];
     if (!category || names.has(normalizeText(name))) return;
     const codes = barcodes.filter((code) => code !== "" && !usedCodes.has(code));
@@ -308,6 +349,8 @@ export function installCatalog(state: PosState, catalog: Catalog, version: numbe
       barcode: codes[0] ?? "",
       ...(codes.length > 1 ? { extraBarcodes: codes.slice(1) } : {}),
       price: round2(price),
+      ...(stock !== undefined ? { stock } : {}),
+      ...(cost !== undefined ? { cost } : {}),
       categoryId: category.id,
       color: TILE_COLORS[category.position % TILE_COLORS.length] ?? "slate",
     });

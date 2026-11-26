@@ -8,6 +8,8 @@ import {
   closeShift,
   findByBarcode,
   installCatalog,
+  stockValue,
+  stockWarning,
   completeSale,
   openReceipts,
   parkCart,
@@ -15,7 +17,7 @@ import {
   settleCustomer,
   shiftSummary,
 } from "./logic";
-import { parsePrice } from "./import";
+import { guessMapping, parsePrice, previewImport } from "./import";
 import type { PosState, Product } from "./types";
 
 const cola: Product = {
@@ -180,5 +182,98 @@ describe("ταμείο", () => {
     expect(done.products[1]?.price).toBe(4.4);
     expect(findByBarcode(done.products, "111")?.name).toBe("L&M BLUE 22Τ");
     expect(installCatalog(done, catalog, 1)).toBe(done);
+  });
+
+  it("takes sold quantities off the stock, even below zero", () => {
+    const start = {
+      ...base(),
+      products: [
+        { ...cola, stock: 3 },
+        { ...coffee, stock: 0 },
+      ],
+    };
+    const sold = sell(start, [cola, cola, coffee], "cash", "r1");
+    expect(sold.products[0]?.stock).toBe(1);
+    expect(sold.products[1]?.stock).toBe(-1);
+  });
+
+  it("warns about missing stock without stopping the sale", () => {
+    expect(stockWarning({ ...cola, stock: 2 }, 2)).toBeNull();
+    expect(stockWarning({ ...cola, stock: 2 }, 3)).toBe("Στοκ μόνο 2: Cola");
+    expect(stockWarning({ ...cola, stock: 0 }, 1)).toBe("Χωρίς στοκ: Cola");
+    const sold = sell(
+      { ...base(), products: [{ ...cola, stock: 0 }, coffee] },
+      [cola],
+      "cash",
+      "r",
+    );
+    expect(sold.receipts).toHaveLength(1);
+  });
+
+  it("values the stock at purchase prices and ignores negative stock", () => {
+    expect(
+      stockValue([
+        { ...cola, stock: 10, cost: 0.8 },
+        { ...coffee, stock: -4, cost: 1 },
+      ]),
+    ).toBe(8);
+  });
+
+  it("reads stock and purchase price from the shop's spreadsheet columns", () => {
+    const cell = (v: string | number) => ({ text: String(v), value: v });
+    const header = [
+      "ΕΣ. ΚΩΔ",
+      "ΟΝΟΜΑ ΠΡΟΪΟΝΤΟΣ",
+      "ΚΑΤΗΓΟΡΙΑ",
+      "ΤΡΕΧΟΝ ΣΤΟΚ",
+      "ΜΕΣΗ ΤΙΜΗ ΑΓΟΡΑΣ",
+      "ΤΙΜΗ ΠΩΛΗΣΗΣ",
+      "ΜΕ Φ.Π.Α.",
+    ].map(cell);
+    const mapping = guessMapping(header);
+    expect(mapping).toEqual({ name: 1, category: 2, stock: 3, cost: 4, price: 6, barcode: -1 });
+    const row = ["", "Cola", "ΑΝΑΨΥΚΤΙΚΑ", -2, 0.8123, 1.21, 1.5].map(cell);
+    const [parsed] = previewImport({ grid: [header, row], headerRow: 1 }, mapping);
+    expect(parsed?.errors).toEqual([]);
+    const result = applyImport({ ...base(), products: [] }, [parsed!.product], () => "n");
+    expect(result.state.products[0]).toMatchObject({ price: 1.5, stock: -2, cost: 0.8123 });
+  });
+
+  it("keeps stock and purchase price when a re-import has no such columns", () => {
+    const start = { ...base(), products: [{ ...cola, stock: 7, cost: 0.9 }] };
+    const result = applyImport(
+      start,
+      [{ name: "Cola", barcode: "111", price: 1.6, category: "" }],
+      () => "n",
+    );
+    expect(result.state.products[0]).toMatchObject({ price: 1.6, stock: 7, cost: 0.9 });
+  });
+
+  it("adds stock and purchase price to a list installed before, keeping local changes", () => {
+    const v1 = {
+      categories: ["ΤΣΙΓΑΡΑ 0,0 %"],
+      products: [["L&M BLUE 22Τ", 4.4, 0, ["5201222302063"]]] as [
+        string,
+        number,
+        number,
+        string[],
+      ][],
+    };
+    const v2 = {
+      categories: v1.categories,
+      products: [["L&M BLUE 22Τ", 4.4, 0, ["5201222302063"], 12, 4.2688]] as [
+        string,
+        number,
+        number,
+        string[],
+        number,
+        number,
+      ][],
+    };
+    const first = installCatalog({ ...base(), products: [] }, v1, 1);
+    const edited = { ...first, products: first.products.map((p) => ({ ...p, price: 4.5 })) };
+    const second = installCatalog(edited, v2, 2);
+    expect(second.products).toHaveLength(1);
+    expect(second.products[0]).toMatchObject({ price: 4.5, stock: 12, cost: 4.2688 });
   });
 });

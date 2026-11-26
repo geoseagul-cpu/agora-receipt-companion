@@ -84,7 +84,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
         <div className="space-y-4">
           <p className="text-muted-foreground">
             Διαλέξτε αρχείο .csv ή .xlsx με μία γραμμή ανά προϊόν. Η πρώτη γραμμή πρέπει να έχει
-            τους τίτλους των στηλών (π.χ. Όνομα, Barcode, Τιμή, Κατηγορία).
+            τους τίτλους των στηλών (π.χ. Όνομα, Barcode, Τιμή, Κατηγορία, Στοκ, Τιμή αγοράς).
           </p>
           <label className="flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border bg-muted p-6 text-center hover:bg-accent">
             <FileUp className="size-8 text-muted-foreground" />
@@ -106,7 +106,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             Αρχείο: <span className="font-semibold text-foreground">{fileName}</span> ·
             Αντιστοιχίστε τις στήλες του αρχείου.
           </p>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             {IMPORT_FIELDS.map((f) => (
               <Field key={f.key} label={f.label + (f.required ? " *" : "")}>
                 <select
@@ -145,6 +145,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                       <th className="px-3 py-2 font-medium">Όνομα</th>
                       <th className="px-3 py-2 font-medium">Barcode</th>
                       <th className="px-3 py-2 font-medium">Κατηγορία</th>
+                      <th className="px-3 py-2 text-right font-medium">Στοκ</th>
+                      <th className="px-3 py-2 text-right font-medium">Αγορά</th>
                       <th className="px-3 py-2 text-right font-medium">Τιμή</th>
                     </tr>
                   </thead>
@@ -162,6 +164,12 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                         </td>
                         <td className="px-3 py-2 tabular-nums">{r.product.barcode}</td>
                         <td className="px-3 py-2">{r.product.category}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {r.product.stock ?? "—"}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {r.product.cost === undefined ? "—" : formatMoney(r.product.cost)}
+                        </td>
                         <td className="px-3 py-2 text-right tabular-nums">
                           {r.errors.includes("Μη έγκυρη τιμή") ? "—" : formatMoney(r.product.price)}
                         </td>

@@ -16,7 +16,7 @@ const EMPTY: PosState = {
 };
 
 /** Bump when `catalog.json` is replaced, so every device picks up the new list. */
-const CATALOG_VERSION = 1;
+const CATALOG_VERSION = 2;
 
 function seed(): PosState {
   return {

@@ -11,12 +11,14 @@ export interface Cell {
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 20000;
 
-export type ImportField = "name" | "price" | "barcode" | "category";
+export type ImportField = "name" | "price" | "barcode" | "category" | "stock" | "cost";
 export const IMPORT_FIELDS: { key: ImportField; label: string; required: boolean }[] = [
   { key: "name", label: "Όνομα", required: true },
   { key: "price", label: "Τιμή", required: true },
   { key: "barcode", label: "Barcode", required: false },
   { key: "category", label: "Κατηγορία", required: false },
+  { key: "stock", label: "Στοκ", required: false },
+  { key: "cost", label: "Τιμή αγοράς", required: false },
 ];
 
 const isBlank = (cell: Cell | undefined) => !cell || !cell.text.trim();
@@ -86,7 +88,10 @@ export async function readSpreadsheet(file: File): Promise<Sheet> {
 
 const HINTS: Record<ImportField, string[]> = {
   name: ["ονομα", "περιγραφ", "ειδος", "προιον", "name", "description", "title"],
-  price: ["τιμη", "λιανικ", "price", "αξια"],
+  // Most specific first: the price with VAT wins over a plain "τιμή" column.
+  price: ["με φ.π.α", "με φπα", "λιανικ", "πωλησ", "τιμη", "price", "αξια"],
+  stock: ["στοκ", "stock", "αποθεμα", "υπολοιπ", "ποσοτ", "τεμαχ"],
+  cost: ["αγορα", "κοστ", "cost", "χονδρ"],
   barcode: ["barcode", "ean", "κωδικ", "code", "sku"],
   category: ["κατηγορ", "ομαδα", "category", "group"],
 };
@@ -98,29 +103,41 @@ export function guessMapping(header: Cell[]): Mapping {
   const titles = header.map((cell) => normalizeText(cell.text));
   const taken = new Set<number>();
   const pick = (field: ImportField) => {
-    const index = titles.findIndex(
-      (title, i) => !taken.has(i) && HINTS[field].some((hint) => title.includes(hint)),
-    );
-    if (index >= 0) taken.add(index);
-    return index;
+    for (const hint of HINTS[field]) {
+      const index = titles.findIndex((title, i) => !taken.has(i) && title.includes(hint));
+      if (index >= 0) {
+        taken.add(index);
+        return index;
+      }
+    }
+    return -1;
   };
   // Barcode before name: "Κωδικός" should not be stolen by a looser name match.
   const barcode = pick("barcode");
+  // Purchase price before price: "Μέση τιμή αγοράς" is not the selling price.
+  const cost = pick("cost");
+  const stock = pick("stock");
   const price = pick("price");
   const category = pick("category");
   const name = pick("name");
-  return { name, price, barcode, category };
+  return { name, price, barcode, category, stock, cost };
 }
 
 export function parsePrice(cell: Cell): number | null {
+  const n = parseNumber(cell);
+  return n === null || n < 0 ? null : n;
+}
+
+/** Like a price, but a leading minus is allowed (stock can be below zero). */
+export function parseNumber(cell: Cell): number | null {
   if (typeof cell.value === "number") return Number.isFinite(cell.value) ? cell.value : null;
-  let s = cell.text.replace(/[€\s]/g, "");
+  let s = cell.text.replace(/[€\s]/g, "").replace(/^[-−]/, "-");
   if (!s) return null;
   const comma = s.lastIndexOf(",");
   const dot = s.lastIndexOf(".");
   if (comma > dot) s = s.replace(/\./g, "").replace(",", ".");
   else if (dot > comma) s = s.replace(/,/g, "");
-  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
   return Number(s);
 }
 
@@ -152,6 +169,12 @@ export function previewImport(sheet: Sheet, mapping: Mapping): PreviewRow[] {
     const price = parsePrice(at(cells, "price"));
     if (!name) errors.push("Λείπει το όνομα");
     if (price === null) errors.push("Μη έγκυρη τιμή");
+    const stockCell = at(cells, "stock");
+    const costCell = at(cells, "cost");
+    const stock = isBlank(stockCell) ? undefined : parseNumber(stockCell);
+    const cost = isBlank(costCell) ? undefined : parsePrice(costCell);
+    if (stock === null) errors.push("Μη έγκυρο στοκ");
+    if (cost === null) errors.push("Μη έγκυρη τιμή αγοράς");
     return [
       {
         record: sheet.headerRow + index + 1,
@@ -160,6 +183,8 @@ export function previewImport(sheet: Sheet, mapping: Mapping): PreviewRow[] {
           price: price ?? 0,
           barcode: at(cells, "barcode").text.trim(),
           category: at(cells, "category").text.trim(),
+          ...(typeof stock === "number" ? { stock } : {}),
+          ...(typeof cost === "number" ? { cost } : {}),
         },
         errors,
       },

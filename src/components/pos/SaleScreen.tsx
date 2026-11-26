@@ -22,6 +22,7 @@ import {
   changeQty,
   completeSale,
   findByBarcode,
+  stockWarning,
   formatMoney,
   formatTime,
   lineTotal,
@@ -40,6 +41,15 @@ type ModalKind = null | "cash" | "credit" | "parked";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
+
+/** Tells the cashier when the receipt holds more of a product than the shop has; never blocks. */
+function warnIfShort(productId: string) {
+  const { products, cart } = getPos();
+  const product = products.find((p) => p.id === productId);
+  const qty = cart.find((l) => l.productId === productId)?.qty ?? 0;
+  const warning = product ? stockWarning(product, qty) : null;
+  if (warning) toast.warning(warning, { id: `stock-${productId}` });
+}
 
 export function SaleScreen() {
   const state = usePos();
@@ -70,6 +80,7 @@ export function SaleScreen() {
 
   const add = useCallback((product: Product) => {
     updatePos((s) => ({ ...s, cart: addToCart(s.cart, product) }));
+    warnIfShort(product.id);
     requestAnimationFrame(() => listEnd.current?.scrollIntoView({ block: "nearest" }));
   }, []);
 
@@ -205,9 +216,10 @@ export function SaleScreen() {
                       <button
                         type="button"
                         aria-label="Αύξηση ποσότητας"
-                        onClick={() =>
-                          updatePos((s) => ({ ...s, cart: changeQty(s.cart, line.productId, 1) }))
-                        }
+                        onClick={() => {
+                          updatePos((s) => ({ ...s, cart: changeQty(s.cart, line.productId, 1) }));
+                          warnIfShort(line.productId);
+                        }}
                         className="flex size-10 items-center justify-center rounded-lg border border-panel-border bg-panel active:scale-95"
                       >
                         <Plus className="size-5" />

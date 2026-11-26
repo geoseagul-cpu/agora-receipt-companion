@@ -24,6 +24,10 @@ export interface Product {
   /** More barcodes that scan as this same product. */
   extraBarcodes?: string[];
   price: number;
+  /** Units on hand; goes down with every sale and may go below zero. */
+  stock?: number;
+  /** Purchase price per unit, kept to four decimals. */
+  cost?: number;
   categoryId: string;
   color: TileColor;
 }
@@ -91,10 +95,20 @@ export interface ImportedProduct {
   barcode: string;
   price: number;
   category: string;
+  /** Left out when the file has no such column, so the stored value is kept. */
+  stock?: number;
+  cost?: number;
 }
 
-/** Built-in product list: each product is [name, price, category index, barcodes]. */
+/** Built-in product list: each product is [name, price, category index, barcodes, stock, cost]. */
 export interface Catalog {
   categories: string[];
-  products: [name: string, price: number, category: number, barcodes: string[]][];
+  products: [
+    name: string,
+    price: number,
+    category: number,
+    barcodes: string[],
+    stock?: number,
+    cost?: number,
+  ][];
 }
