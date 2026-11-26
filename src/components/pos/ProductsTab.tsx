@@ -2,7 +2,7 @@ import { FileUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { formatMoney, normalizeText, round2 } from "@/lib/pos/logic";
+import { formatMoney, hasBarcode, normalizeText, productBarcodes, round2 } from "@/lib/pos/logic";
 import { newId, updatePos, usePos } from "@/lib/pos/store";
 import { TILE_COLORS, type Product, type TileColor } from "@/lib/pos/types";
 import { parsePrice } from "@/lib/pos/import";
@@ -18,7 +18,10 @@ export function ProductsTab() {
   const categoryName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const q = normalizeText(search);
   const list = products.filter(
-    (p) => !q || normalizeText(p.name).includes(q) || p.barcode.includes(q),
+    (p) =>
+      !q ||
+      normalizeText(p.name).includes(q) ||
+      productBarcodes(p).some((code) => code.includes(q)),
   );
 
   const remove = (p: Product) => {
@@ -56,6 +59,7 @@ export function ProductsTab() {
               <p className="truncate text-sm text-muted-foreground">
                 {categoryName.get(p.categoryId) ?? "—"}
                 {p.barcode && ` · ${p.barcode}`}
+                {p.extraBarcodes?.length ? ` (+${p.extraBarcodes.length})` : ""}
               </p>
             </div>
             <span className="shrink-0 font-bold tabular-nums">{formatMoney(p.price)}</span>
@@ -103,7 +107,7 @@ export function ProductsTab() {
 function ProductForm({ product, onClose }: { product: Product | null; onClose: () => void }) {
   const { categories, products } = usePos();
   const [name, setName] = useState(product?.name ?? "");
-  const [barcode, setBarcode] = useState(product?.barcode ?? "");
+  const [barcode, setBarcode] = useState(product ? productBarcodes(product).join(", ") : "");
   const [price, setPrice] = useState(product ? String(product.price).replace(".", ",") : "");
   const [category, setCategory] = useState(
     categories.find((c) => c.id === product?.categoryId)?.name ?? categories[0]?.name ?? "",
@@ -113,7 +117,7 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = name.trim();
-    const cleanCode = barcode.trim();
+    const codes = [...new Set(barcode.split(/[\s,;]+/).filter(Boolean))];
     const amount = parsePrice({ text: price, value: price });
     const catName = category.trim();
     if (!cleanName) {
@@ -128,7 +132,7 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
       toast.error("Γράψτε μια κατηγορία.");
       return;
     }
-    if (cleanCode && products.some((p) => p.barcode === cleanCode && p.id !== product?.id)) {
+    if (products.some((p) => p.id !== product?.id && codes.some((code) => hasBarcode(p, code)))) {
       toast.error("Υπάρχει ήδη προϊόν με αυτό το barcode.");
       return;
     }
@@ -142,7 +146,8 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
       const next: Product = {
         id: product?.id ?? newId(),
         name: cleanName,
-        barcode: cleanCode,
+        barcode: codes[0] ?? "",
+        ...(codes.length > 1 ? { extraBarcodes: codes.slice(1) } : {}),
         price: round2(amount),
         categoryId: cat.id,
         color,
@@ -171,11 +176,10 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
           />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Barcode">
+          <Field label="Barcode (πολλά με κόμμα)">
             <input
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
-              inputMode="numeric"
               className={inputClass}
             />
           </Field>

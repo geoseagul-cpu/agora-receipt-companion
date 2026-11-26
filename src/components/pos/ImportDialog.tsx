@@ -1,7 +1,7 @@
 import { FileUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { applyImport, formatMoney, normalizeText } from "@/lib/pos/logic";
+import { applyImport, formatMoney, hasBarcode, normalizeText } from "@/lib/pos/logic";
 import {
   IMPORT_FIELDS,
   guessMapping,
@@ -51,7 +51,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const updates = valid.filter((r) =>
     products.some((p) =>
       r.product.barcode
-        ? p.barcode === r.product.barcode
+        ? hasBarcode(p, r.product.barcode)
         : normalizeText(p.name) === normalizeText(r.product.name),
     ),
   ).length;

@@ -34,3 +34,5 @@ use the editor.
 - POS business rules live as pure functions in `src/lib/pos/logic.ts` (state in, state out) and are covered by `logic.test.ts`; components only call them through `updatePos`. Why: rules stay testable without a browser.
 - All app data is one object persisted to localStorage by `src/lib/pos/store.ts` and read with `usePos()` (useSyncExternalStore with an empty server snapshot). Why: offline use and no hydration mismatch.
 - Tile and payment colors are design tokens in `src/styles.css`; components map a stored color key to a static class. Why: Tailwind cannot see dynamic class names.
+- The shop's product list ships as `src/lib/pos/catalog.json` (generated from the owner's spreadsheet, loaded lazily) and is merged into local data once per `CATALOG_VERSION` by `installCatalog`; bump the version when the file is replaced. Why: every device gets the list offline without overwriting local edits.
+- A product has one main `barcode` plus optional `extraBarcodes`; always match codes through `hasBarcode`/`productBarcodes`. Why: suppliers reuse one product under several barcodes.

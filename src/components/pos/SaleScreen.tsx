@@ -26,6 +26,7 @@ import {
   formatTime,
   lineTotal,
   normalizeText,
+  productBarcodes,
   parkCart,
   recallParked,
   removeLine,
@@ -36,6 +37,9 @@ import type { Product } from "@/lib/pos/types";
 import { Btn, Modal, NumPad, TILE_CLASS, inputClass } from "./ui";
 
 type ModalKind = null | "cash" | "credit" | "parked";
+
+/** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
+const MAX_TILES = 150;
 
 export function SaleScreen() {
   const state = usePos();
@@ -55,7 +59,11 @@ export function SaleScreen() {
   const visible = useMemo(() => {
     const q = normalizeText(query);
     return state.products.filter((p) => {
-      if (q) return normalizeText(p.name).includes(q) || p.barcode.includes(q);
+      if (q) {
+        return (
+          normalizeText(p.name).includes(q) || productBarcodes(p).some((code) => code.includes(q))
+        );
+      }
       return category === "all" || p.categoryId === category;
     });
   }, [state.products, query, category]);
@@ -325,7 +333,7 @@ export function SaleScreen() {
             <p className="py-16 text-center text-muted-foreground">Δεν βρέθηκαν προϊόντα.</p>
           ) : (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {visible.map((p) => (
+              {visible.slice(0, MAX_TILES).map((p) => (
                 <button
                   key={p.id}
                   type="button"
@@ -344,6 +352,12 @@ export function SaleScreen() {
                 </button>
               ))}
             </div>
+          )}
+          {visible.length > MAX_TILES && (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              Εμφανίζονται τα πρώτα {MAX_TILES} από {visible.length}. Γράψτε όνομα ή σκανάρετε για
+              τα υπόλοιπα.
+            </p>
           )}
         </div>
       </section>

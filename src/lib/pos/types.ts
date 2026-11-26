@@ -21,6 +21,8 @@ export interface Product {
   id: string;
   name: string;
   barcode: string;
+  /** More barcodes that scan as this same product. */
+  extraBarcodes?: string[];
   price: number;
   categoryId: string;
   color: TileColor;
@@ -80,6 +82,8 @@ export interface PosState {
   receipts: Receipt[];
   closures: ShiftClosure[];
   nextNumber: number;
+  /** Version of the built-in product list already added to this device. */
+  catalogVersion?: number;
 }
 
 export interface ImportedProduct {
@@ -87,4 +91,10 @@ export interface ImportedProduct {
   barcode: string;
   price: number;
   category: string;
+}
+
+/** Built-in product list: each product is [name, price, category index, barcodes]. */
+export interface Catalog {
+  categories: string[];
+  products: [name: string, price: number, category: number, barcodes: string[]][];
 }

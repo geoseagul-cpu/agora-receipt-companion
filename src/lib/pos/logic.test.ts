@@ -6,6 +6,8 @@ import {
   cartTotal,
   checkPin,
   closeShift,
+  findByBarcode,
+  installCatalog,
   completeSale,
   openReceipts,
   parkCart,
@@ -146,5 +148,37 @@ describe("ταμείο", () => {
     expect(parsePrice({ text: "2.20 €", value: "2.20 €" })).toBe(2.2);
     expect(parsePrice({ text: "1.234,50", value: "1.234,50" })).toBe(1234.5);
     expect(parsePrice({ text: "abc", value: "abc" })).toBeNull();
+  });
+
+  it("scans any of a product's barcodes", () => {
+    const rizla: Product = {
+      ...coffee,
+      id: "r",
+      name: "Rizla",
+      barcode: "54009691",
+      extraBarcodes: ["54034099"],
+    };
+    expect(findByBarcode([cola, rizla], "54034099")?.id).toBe("r");
+    expect(findByBarcode([cola, rizla], "54009691")?.id).toBe("r");
+    expect(findByBarcode([cola, rizla], "999")).toBeUndefined();
+  });
+
+  it("replaces the sample products with the shop's own list, once", () => {
+    const catalog = {
+      categories: ["ΤΣΙΓΑΡΑ 0,0 %"],
+      products: [
+        ["L&M BLUE 22Τ", 4.4, 0, ["5201222302063", "111"]],
+        ["Καφές", 9, 0, []],
+      ] as [string, number, number, string[]][],
+    };
+    const mine: Product = { ...coffee, id: "mine" };
+    const start = { ...base(), products: [cola, mine] };
+    const done = installCatalog(start, catalog, 1);
+    // "p1" is a sample product and goes away; the user's own "Καφές" keeps its price.
+    expect(done.products.map((p) => p.name)).toEqual(["Καφές", "L&M BLUE 22Τ"]);
+    expect(done.products[0]?.price).toBe(2.2);
+    expect(done.products[1]?.price).toBe(4.4);
+    expect(findByBarcode(done.products, "111")?.name).toBe("L&M BLUE 22Τ");
+    expect(installCatalog(done, catalog, 1)).toBe(done);
   });
 });

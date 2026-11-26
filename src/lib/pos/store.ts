@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import type { PosState, Product, TileColor } from "./types";
+import { installCatalog } from "./logic";
+import type { Catalog, PosState } from "./types";
 
 const STORAGE_KEY = "pos-tameio-v1";
 
@@ -14,48 +15,29 @@ const EMPTY: PosState = {
   nextNumber: 1,
 };
 
+/** Bump when `catalog.json` is replaced, so every device picks up the new list. */
+const CATALOG_VERSION = 1;
+
 function seed(): PosState {
-  const p = (
-    id: string,
-    name: string,
-    barcode: string,
-    price: number,
-    categoryId: string,
-    color: TileColor,
-  ): Product => ({ id, name, barcode, price, categoryId, color });
   return {
     ...EMPTY,
-    categories: [
-      { id: "cat-coffee", name: "Καφές" },
-      { id: "cat-drinks", name: "Αναψυκτικά" },
-      { id: "cat-cigs", name: "Τσιγάρα" },
-      { id: "cat-misc", name: "Ψιλικά" },
-    ],
-    products: [
-      p("p1", "Freddo Espresso", "", 2.2, "cat-coffee", "orange"),
-      p("p2", "Freddo Cappuccino", "", 2.5, "cat-coffee", "orange"),
-      p("p3", "Φραπέ", "", 1.8, "cat-coffee", "yellow"),
-      p("p4", "Ελληνικός", "", 1.5, "cat-coffee", "yellow"),
-      p("p5", "Espresso", "", 1.6, "cat-coffee", "slate"),
-      p("p6", "Coca-Cola 330ml", "5449000000996", 1.5, "cat-drinks", "red"),
-      p("p7", "Coca-Cola Zero 330ml", "5449000131805", 1.5, "cat-drinks", "slate"),
-      p("p8", "Fanta Πορτοκαλάδα 330ml", "5449000011527", 1.5, "cat-drinks", "orange"),
-      p("p9", "Sprite 330ml", "5449000014535", 1.5, "cat-drinks", "green"),
-      p("p10", "Νερό 500ml", "5201024781080", 0.5, "cat-drinks", "blue"),
-      p("p11", "Marlboro Red", "4026100000108", 5.2, "cat-cigs", "red"),
-      p("p12", "Marlboro Gold", "4026100000207", 5.2, "cat-cigs", "yellow"),
-      p("p13", "Camel Blue", "4033100007002", 4.9, "cat-cigs", "blue"),
-      p("p14", "Καπνός Old Holborn 30g", "5000112100013", 8.5, "cat-cigs", "teal"),
-      p("p15", "Τσίχλες Trident", "7622210100016", 1.2, "cat-misc", "green"),
-      p("p16", "Αναπτήρας BIC", "3086126600017", 1.5, "cat-misc", "pink"),
-      p("p17", "Σοκολάτα Lacta", "7622300300012", 1.9, "cat-misc", "pink"),
-      p("p18", "Πατατάκια Lay's", "5201360500015", 1.6, "cat-misc", "teal"),
-    ],
     customers: [
       { id: "c1", name: "Γιώργος Παπαδόπουλος", phone: "", balance: 0 },
       { id: "c2", name: "Μαρία Νικολάου", phone: "", balance: 0 },
     ],
   };
+}
+
+/** The shop's product list ships with the app and is added once per device. */
+function installBuiltInCatalog() {
+  if ((state.catalogVersion ?? 0) >= CATALOG_VERSION) return;
+  void import("./catalog.json")
+    .then((file) =>
+      updatePos((s) => installCatalog(s, file.default as unknown as Catalog, CATALOG_VERSION)),
+    )
+    .catch(() => {
+      // Offline before the list was downloaded: it is tried again on the next start.
+    });
 }
 
 let state: PosState = EMPTY;
@@ -71,6 +53,7 @@ function load() {
   } catch {
     state = seed();
   }
+  installBuiltInCatalog();
 }
 
 function subscribe(listener: () => void) {

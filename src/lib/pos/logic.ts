@@ -1,6 +1,7 @@
 import {
   TILE_COLORS,
   type CartLine,
+  type Catalog,
   type ImportedProduct,
   type PaymentMethod,
   type PosState,
@@ -65,8 +66,14 @@ export const calcChange = (total: number, given: number) => round2(given - total
 export function findByBarcode(products: Product[], code: string): Product | undefined {
   const c = code.trim();
   if (!c) return undefined;
-  return products.find((p) => p.barcode !== "" && p.barcode === c);
+  return products.find((p) => hasBarcode(p, c));
 }
+
+export const productBarcodes = (p: Product): string[] =>
+  [p.barcode, ...(p.extraBarcodes ?? [])].filter((code) => code !== "");
+
+export const hasBarcode = (p: Product, code: string) =>
+  code !== "" && (p.barcode === code || (p.extraBarcodes ?? []).includes(code));
 
 export interface SaleInput {
   payment: PaymentMethod;
@@ -235,7 +242,7 @@ export function applyImport(
     const barcode = row.barcode.trim();
     const name = row.name.trim();
     const index = products.findIndex((p) =>
-      barcode ? p.barcode === barcode : normalizeText(p.name) === normalizeText(name),
+      barcode ? hasBarcode(p, barcode) : normalizeText(p.name) === normalizeText(name),
     );
     const existing = index >= 0 ? products[index] : undefined;
     if (existing) {
@@ -243,7 +250,7 @@ export function applyImport(
         ...existing,
         name,
         price: round2(row.price),
-        barcode: barcode || existing.barcode,
+        barcode: existing.barcode || barcode,
         categoryId: row.category.trim() ? categoryId(row.category) : existing.categoryId,
       };
       updated++;
@@ -262,4 +269,48 @@ export function applyImport(
     }
   }
   return { state: { ...state, categories, products }, added, updated };
+}
+
+const DEMO_PRODUCT = /^p([1-9]|1[0-8])$/;
+const DEMO_CATEGORY = /^cat-(coffee|drinks|cigs|misc)$/;
+
+/**
+ * Puts the shop's own product list on the device, once per version. The sample
+ * products are removed; products the user already has (same name) are kept as
+ * they are, and a barcode already in use is not given to a second product.
+ */
+export function installCatalog(state: PosState, catalog: Catalog, version: number): PosState {
+  if ((state.catalogVersion ?? 0) >= version) return state;
+  const products = state.products.filter((p) => !DEMO_PRODUCT.test(p.id));
+  const categories = state.categories.filter(
+    (c) => !DEMO_CATEGORY.test(c.id) || products.some((p) => p.categoryId === c.id),
+  );
+  const names = new Set(products.map((p) => normalizeText(p.name)));
+  const usedCodes = new Set(products.flatMap(productBarcodes));
+  const categoryIds = new Map(categories.map((c) => [normalizeText(c.name), c.id]));
+
+  const catalogCategory = catalog.categories.map((name, index) => {
+    const known = categoryIds.get(normalizeText(name));
+    if (known) return { id: known, position: categories.findIndex((c) => c.id === known) };
+    const id = `kc${index}`;
+    categoryIds.set(normalizeText(name), id);
+    return { id, position: categories.push({ id, name }) - 1 };
+  });
+
+  catalog.products.forEach(([name, price, categoryIndex, barcodes], index) => {
+    const category = catalogCategory[categoryIndex];
+    if (!category || names.has(normalizeText(name))) return;
+    const codes = barcodes.filter((code) => code !== "" && !usedCodes.has(code));
+    codes.forEach((code) => usedCodes.add(code));
+    products.push({
+      id: `k${index}`,
+      name,
+      barcode: codes[0] ?? "",
+      ...(codes.length > 1 ? { extraBarcodes: codes.slice(1) } : {}),
+      price: round2(price),
+      categoryId: category.id,
+      color: TILE_COLORS[category.position % TILE_COLORS.length] ?? "slate",
+    });
+  });
+  return { ...state, products, categories, catalogVersion: version };
 }
