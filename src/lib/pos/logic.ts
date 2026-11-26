@@ -1,0 +1,265 @@
+import {
+  TILE_COLORS,
+  type CartLine,
+  type ImportedProduct,
+  type PaymentMethod,
+  type PosState,
+  type Product,
+  type Receipt,
+  type ShiftClosure,
+} from "./types";
+
+export const ADMIN_PIN = "1234";
+export const SHOP_NAME = "ΤΣΙΜΒΡΗΣ ΓΙΩΡΓΟΣ";
+
+export const checkPin = (pin: string) => pin === ADMIN_PIN;
+
+export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+const moneyFormat = new Intl.NumberFormat("el-GR", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+export const formatMoney = (n: number) => `${moneyFormat.format(n)} €`;
+
+export const formatTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString("el-GR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+
+export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
+  cash: "Μετρητά",
+  card: "Κάρτα",
+  credit: "Πίστωση",
+};
+
+/** Lowercase and strip Greek accents so "καφες" finds "Καφές". */
+export const normalizeText = (s: string) =>
+  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+export const lineTotal = (line: CartLine) => round2(line.price * line.qty);
+export const cartTotal = (lines: CartLine[]) =>
+  round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0));
+
+export function addToCart(cart: CartLine[], product: Product): CartLine[] {
+  const existing = cart.find((l) => l.productId === product.id);
+  if (existing) {
+    return cart.map((l) => (l.productId === product.id ? { ...l, qty: l.qty + 1 } : l));
+  }
+  return [...cart, { productId: product.id, name: product.name, price: product.price, qty: 1 }];
+}
+
+export function changeQty(cart: CartLine[], productId: string, delta: number): CartLine[] {
+  return cart
+    .map((l) => (l.productId === productId ? { ...l, qty: l.qty + delta } : l))
+    .filter((l) => l.qty > 0);
+}
+
+export const removeLine = (cart: CartLine[], productId: string) =>
+  cart.filter((l) => l.productId !== productId);
+
+export const calcChange = (total: number, given: number) => round2(given - total);
+
+export function findByBarcode(products: Product[], code: string): Product | undefined {
+  const c = code.trim();
+  if (!c) return undefined;
+  return products.find((p) => p.barcode !== "" && p.barcode === c);
+}
+
+export interface SaleInput {
+  payment: PaymentMethod;
+  customerId?: string;
+  cashGiven?: number;
+}
+
+export function completeSale(
+  state: PosState,
+  input: SaleInput,
+  meta: { id: string; now: string },
+): PosState {
+  if (state.cart.length === 0) throw new Error("Η απόδειξη είναι άδεια.");
+  const total = cartTotal(state.cart);
+  const receipt: Receipt = {
+    id: meta.id,
+    number: state.nextNumber,
+    createdAt: meta.now,
+    lines: state.cart,
+    total,
+    payment: input.payment,
+  };
+  let customers = state.customers;
+
+  if (input.payment === "cash" && input.cashGiven !== undefined) {
+    if (input.cashGiven < total)
+      throw new Error("Το ποσό που δόθηκε είναι μικρότερο από το σύνολο.");
+    receipt.cashGiven = round2(input.cashGiven);
+    receipt.change = calcChange(total, input.cashGiven);
+  }
+  if (input.payment === "credit") {
+    const customer = state.customers.find((c) => c.id === input.customerId);
+    if (!customer) throw new Error("Επιλέξτε πελάτη για την πίστωση.");
+    receipt.customerId = customer.id;
+    receipt.customerName = customer.name;
+    customers = state.customers.map((c) =>
+      c.id === customer.id ? { ...c, balance: round2(c.balance + total) } : c,
+    );
+  }
+
+  return {
+    ...state,
+    customers,
+    cart: [],
+    receipts: [...state.receipts, receipt],
+    nextNumber: state.nextNumber + 1,
+  };
+}
+
+export function parkCart(state: PosState, meta: { id: string; now: string }): PosState {
+  if (state.cart.length === 0) return state;
+  return {
+    ...state,
+    cart: [],
+    parked: [...state.parked, { id: meta.id, createdAt: meta.now, lines: state.cart }],
+  };
+}
+
+/** Brings a parked receipt back; a receipt in progress is parked in its place. */
+export function recallParked(
+  state: PosState,
+  parkedId: string,
+  meta: { id: string; now: string },
+): PosState {
+  const target = state.parked.find((p) => p.id === parkedId);
+  if (!target) return state;
+  const rest = state.parked.filter((p) => p.id !== parkedId);
+  const parked =
+    state.cart.length > 0
+      ? [...rest, { id: meta.id, createdAt: meta.now, lines: state.cart }]
+      : rest;
+  return { ...state, cart: target.lines, parked };
+}
+
+/** Pays off part or all of a customer's debt; never goes below zero. */
+export function settleCustomer(state: PosState, customerId: string, amount: number): PosState {
+  return {
+    ...state,
+    customers: state.customers.map((c) => {
+      if (c.id !== customerId) return c;
+      const paid = Math.min(Math.max(amount, 0), c.balance);
+      return { ...c, balance: round2(c.balance - paid) };
+    }),
+  };
+}
+
+export const openReceipts = (receipts: Receipt[]) => receipts.filter((r) => !r.closedAt);
+
+export function shiftSummary(receipts: Receipt[]) {
+  const sum = (m: PaymentMethod) =>
+    round2(receipts.filter((r) => r.payment === m).reduce((s, r) => s + r.total, 0));
+  const cash = sum("cash");
+  const card = sum("card");
+  const credit = sum("credit");
+  return { count: receipts.length, cash, card, credit, total: round2(cash + card + credit) };
+}
+
+export function closeShift(state: PosState, meta: { id: string; now: string }): PosState {
+  const open = openReceipts(state.receipts);
+  if (open.length === 0) return state;
+  const closure: ShiftClosure = { id: meta.id, closedAt: meta.now, ...shiftSummary(open) };
+  return {
+    ...state,
+    receipts: state.receipts.map((r) => (r.closedAt ? r : { ...r, closedAt: meta.now })),
+    closures: [...state.closures, closure],
+  };
+}
+
+const csvCell = (v: string | number) => {
+  const s = typeof v === "number" ? moneyFormat.format(v).replace(/\./g, "") : v;
+  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** Semicolon-separated with decimal commas, which is what Greek Excel opens cleanly. */
+export function receiptsToCsv(receipts: Receipt[]): string {
+  const rows: (string | number)[][] = [
+    ["Αρ. απόδειξης", "Ημερομηνία", "Ώρα", "Τρόπος πληρωμής", "Πελάτης", "Είδη", "Σύνολο"],
+  ];
+  for (const r of receipts) {
+    const d = new Date(r.createdAt);
+    rows.push([
+      String(r.number),
+      d.toLocaleDateString("el-GR"),
+      formatTime(r.createdAt),
+      PAYMENT_LABEL[r.payment],
+      r.customerName ?? "",
+      r.lines.map((l) => `${l.qty}x ${l.name}`).join(", "),
+      r.total,
+    ]);
+  }
+  const s = shiftSummary(receipts);
+  rows.push(
+    [],
+    ["", "", "", "Μετρητά", "", "", s.cash],
+    ["", "", "", "Κάρτα", "", "", s.card],
+    ["", "", "", "Πίστωση", "", "", s.credit],
+    ["", "", "", "ΣΥΝΟΛΟ", "", `${s.count} αποδείξεις`, s.total],
+  );
+  return "\uFEFF" + rows.map((row) => row.map(csvCell).join(";")).join("\r\n");
+}
+
+/**
+ * Adds imported products. A row matching an existing product (same barcode, or
+ * same name when it has no barcode) updates it instead of creating a duplicate.
+ */
+export function applyImport(
+  state: PosState,
+  rows: ImportedProduct[],
+  makeId: () => string,
+): { state: PosState; added: number; updated: number } {
+  const categories = [...state.categories];
+  const products = [...state.products];
+  let added = 0;
+  let updated = 0;
+
+  const categoryId = (name: string) => {
+    const wanted = normalizeText(name || "Γενικά");
+    const found = categories.find((c) => normalizeText(c.name) === wanted);
+    if (found) return found.id;
+    const created = { id: makeId(), name: name.trim() || "Γενικά" };
+    categories.push(created);
+    return created.id;
+  };
+
+  for (const row of rows) {
+    const barcode = row.barcode.trim();
+    const name = row.name.trim();
+    const index = products.findIndex((p) =>
+      barcode ? p.barcode === barcode : normalizeText(p.name) === normalizeText(name),
+    );
+    const existing = index >= 0 ? products[index] : undefined;
+    if (existing) {
+      products[index] = {
+        ...existing,
+        name,
+        price: round2(row.price),
+        barcode: barcode || existing.barcode,
+        categoryId: row.category.trim() ? categoryId(row.category) : existing.categoryId,
+      };
+      updated++;
+    } else {
+      const catId = categoryId(row.category);
+      const colorIndex = categories.findIndex((c) => c.id === catId) % TILE_COLORS.length;
+      products.push({
+        id: makeId(),
+        name,
+        barcode,
+        price: round2(row.price),
+        categoryId: catId,
+        color: TILE_COLORS[colorIndex] ?? "slate",
+      });
+      added++;
+    }
+  }
+  return { state: { ...state, categories, products }, added, updated };
+}

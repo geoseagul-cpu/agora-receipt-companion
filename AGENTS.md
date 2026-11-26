@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- POS business rules live as pure functions in `src/lib/pos/logic.ts` (state in, state out) and are covered by `logic.test.ts`; components only call them through `updatePos`. Why: rules stay testable without a browser.
+- All app data is one object persisted to localStorage by `src/lib/pos/store.ts` and read with `usePos()` (useSyncExternalStore with an empty server snapshot). Why: offline use and no hydration mismatch.
+- Tile and payment colors are design tokens in `src/styles.css`; components map a stored color key to a static class. Why: Tailwind cannot see dynamic class names.
