@@ -42,9 +42,9 @@ export function CustomersTab() {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-2xl bg-panel p-4 text-panel-foreground">
+      <div className="rounded-2xl border border-panel-border bg-panel p-4 text-panel-foreground">
         <p className="text-xs font-bold tracking-[0.2em] text-panel-muted">ΣΥΝΟΛΙΚΕΣ ΟΦΕΙΛΕΣ</p>
-        <p className="text-3xl font-extrabold tabular-nums text-highlight">
+        <p className="text-3xl font-extrabold tabular-nums text-primary">
           {formatMoney(totalDebt)}
         </p>
       </div>

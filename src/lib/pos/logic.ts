@@ -46,12 +46,31 @@ export const lineTotal = (line: CartLine) => round2(line.price * line.qty);
 export const cartTotal = (lines: CartLine[]) =>
   round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0));
 
-export function addToCart(cart: CartLine[], product: Product): CartLine[] {
+export const addToCart = (cart: CartLine[], product: Product): CartLine[] =>
+  addQtyToCart(cart, product, 1);
+
+/** Adds several pieces at once, for a quantity typed on the keypad before the product. */
+export function addQtyToCart(cart: CartLine[], product: Product, qty: number): CartLine[] {
   const existing = cart.find((l) => l.productId === product.id);
   if (existing) {
-    return cart.map((l) => (l.productId === product.id ? { ...l, qty: l.qty + 1 } : l));
+    return cart.map((l) => (l.productId === product.id ? { ...l, qty: l.qty + qty } : l));
   }
-  return [...cart, { productId: product.id, name: product.name, price: product.price, qty: 1 }];
+  return [...cart, { productId: product.id, name: product.name, price: product.price, qty }];
+}
+
+export const MAX_TYPED_QTY = 999;
+
+/** A quantity typed on the keypad: whole pieces from 1 to 999, anything else is refused. */
+export function parseTypedQty(text: string): number | null {
+  if (!/^\d+$/.test(text)) return null;
+  const n = Number(text);
+  return n >= 1 && n <= MAX_TYPED_QTY ? n : null;
+}
+
+/** An amount typed on the keypad with a decimal comma, e.g. "4,50". */
+export function parseTypedAmount(text: string): number | null {
+  if (!/^\d+(,\d{0,2})?$/.test(text)) return null;
+  return Number(text.replace(",", "."));
 }
 
 export function changeQty(cart: CartLine[], productId: string, delta: number): CartLine[] {

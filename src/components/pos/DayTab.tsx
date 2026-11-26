@@ -41,9 +41,9 @@ export function DayTab() {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="col-span-2 rounded-2xl bg-panel p-4 text-panel-foreground lg:col-span-1">
+        <div className="col-span-2 rounded-2xl border border-panel-border bg-panel p-4 text-panel-foreground lg:col-span-1">
           <p className="text-xs font-bold tracking-[0.2em] text-panel-muted">ΣΥΝΟΛΟ ΠΩΛΗΣΕΩΝ</p>
-          <p className="text-3xl font-extrabold tabular-nums text-highlight">
+          <p className="text-3xl font-extrabold tabular-nums text-primary">
             {formatMoney(summary.total)}
           </p>
           <p className="text-sm text-panel-muted">{summary.count} αποδείξεις</p>

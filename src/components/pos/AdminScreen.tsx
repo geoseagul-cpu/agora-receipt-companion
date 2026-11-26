@@ -26,7 +26,7 @@ export function AdminScreen() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="flex flex-wrap items-center gap-3 bg-panel px-3 py-3 text-panel-foreground">
+      <header className="flex flex-wrap items-center gap-3 border-b border-panel-border bg-panel px-3 py-3 text-panel-foreground">
         <Link to="/" className={backLink}>
           <ArrowLeft className="size-5" /> Πώληση
         </Link>
@@ -75,7 +75,7 @@ function PinGate({ onUnlock }: { onUnlock: () => void }) {
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-panel p-4">
+    <div className="flex min-h-dvh items-center justify-center bg-background p-4">
       <div className="w-full max-w-xs rounded-2xl bg-card p-5 text-card-foreground shadow-2xl">
         <div className="flex flex-col items-center gap-1 text-center">
           <Lock className="size-7 text-muted-foreground" />

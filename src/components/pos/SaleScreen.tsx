@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import {
-  Banknote,
   CreditCard,
+  Delete,
+  History,
   Minus,
   NotebookPen,
   PauseCircle,
@@ -14,33 +15,42 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
+  PAYMENT_LABEL,
   SHOP_NAME,
-  addToCart,
+  addQtyToCart,
   calcChange,
   cartTotal,
   changeQty,
   completeSale,
   findByBarcode,
-  stockWarning,
   formatMoney,
   formatTime,
   lineTotal,
   normalizeText,
-  productBarcodes,
   parkCart,
+  parseTypedAmount,
+  parseTypedQty,
+  productBarcodes,
   recallParked,
   removeLine,
+  stockWarning,
   type SaleInput,
 } from "@/lib/pos/logic";
 import { getPos, newId, stamp, updatePos, usePos } from "@/lib/pos/store";
-import type { Product } from "@/lib/pos/types";
-import { Btn, Modal, NumPad, TILE_CLASS, inputClass } from "./ui";
+import type { CartLine, Product, TileColor } from "@/lib/pos/types";
+import { Btn, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
 
 type ModalKind = null | "cash" | "credit" | "parked";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
+
+const KEYS = ["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", ","] as const;
+
+const barButton =
+  "relative inline-flex size-12 shrink-0 items-center justify-center rounded-xl bg-card text-primary shadow-soft transition hover:bg-accent active:scale-95 disabled:pointer-events-none disabled:opacity-40";
 
 /** Tells the cashier when the receipt holds more of a product than the shop has; never blocks. */
 function warnIfShort(productId: string) {
@@ -51,35 +61,90 @@ function warnIfShort(productId: string) {
   if (warning) toast.warning(warning, { id: `stock-${productId}` });
 }
 
+/** Date and time in the top bar; empty until the page is live so server and tablet agree. */
+function Clock() {
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    setNow(new Date());
+    const timer = window.setInterval(() => setNow(new Date()), 20_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!now) return null;
+  return (
+    <span className="hidden text-xs font-medium tabular-nums text-muted-foreground lg:block">
+      {now.toLocaleDateString("el-GR", { day: "2-digit", month: "2-digit" })} |{" "}
+      {formatTime(now.toISOString())}
+    </span>
+  );
+}
+
+function BrandMark({ large = false }: { large?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 items-center rounded-full bg-highlight text-center font-extrabold tracking-wide text-highlight-foreground",
+        large
+          ? "inline-flex px-6 py-3 text-lg md:px-8 md:py-5 md:text-2xl"
+          : "hidden h-12 px-4 text-sm sm:inline-flex",
+      )}
+    >
+      {SHOP_NAME}
+    </span>
+  );
+}
+
 export function SaleScreen() {
   const state = usePos();
+  const isMobile = useIsMobile();
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("all");
+  const [category, setCategory] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalKind>(null);
+  /** What was typed on the keypad: a quantity for the next product, or the cash received. */
+  const [entry, setEntry] = useState("");
+  const entryRef = useRef(entry);
+  entryRef.current = entry;
   const listEnd = useRef<HTMLDivElement>(null);
 
   const total = cartTotal(state.cart);
   const itemCount = state.cart.reduce((n, l) => n + l.qty, 0);
+  const last = state.receipts.at(-1);
 
-  const categories = useMemo(
-    () => state.categories.filter((c) => state.products.some((p) => p.categoryId === c.id)),
-    [state.categories, state.products],
-  );
+  const categories = useMemo(() => {
+    const color = new Map<string, TileColor>();
+    for (const p of state.products) if (!color.has(p.categoryId)) color.set(p.categoryId, p.color);
+    return state.categories.flatMap((c) => {
+      const edge = color.get(c.id);
+      return edge ? [{ ...c, color: edge }] : [];
+    });
+  }, [state.categories, state.products]);
 
+  const picking = query !== "" || category !== null;
   const visible = useMemo(() => {
     const q = normalizeText(query);
+    if (!q && category === null) return [];
     return state.products.filter((p) => {
       if (q) {
         return (
           normalizeText(p.name).includes(q) || productBarcodes(p).some((code) => code.includes(q))
         );
       }
-      return category === "all" || p.categoryId === category;
+      return p.categoryId === category;
     });
   }, [state.products, query, category]);
 
   const add = useCallback((product: Product) => {
-    updatePos((s) => ({ ...s, cart: addToCart(s.cart, product) }));
+    let qty = 1;
+    const typed = entryRef.current;
+    if (typed) {
+      const wanted = parseTypedQty(typed);
+      if (wanted === null) {
+        toast.error("Για ποσότητα πληκτρολογήστε ακέραιο αριθμό από 1 έως 999.");
+        return;
+      }
+      qty = wanted;
+      setEntry("");
+    }
+    updatePos((s) => ({ ...s, cart: addQtyToCart(s.cart, product, qty) }));
     warnIfShort(product.id);
     requestAnimationFrame(() => listEnd.current?.scrollIntoView({ block: "nearest" }));
   }, []);
@@ -142,6 +207,7 @@ export function SaleScreen() {
       const sum = cartTotal(before.cart);
       updatePos((s) => completeSale(s, input, stamp()));
       setModal(null);
+      setEntry("");
       const change =
         input.payment === "cash" && input.cashGiven !== undefined
           ? ` · Ρέστα ${formatMoney(calcChange(sum, input.cashGiven))}`
@@ -152,227 +218,330 @@ export function SaleScreen() {
     }
   };
 
+  /** Cash: an amount typed on the keypad is what the customer gave; otherwise ask. */
+  const charge = () => {
+    if (!entry) return setModal("cash");
+    const given = parseTypedAmount(entry);
+    if (given === null || given < total) {
+      toast.error("Το ποσό που πληκτρολογήσατε είναι μικρότερο από το σύνολο.");
+      return;
+    }
+    finish({ payment: "cash", cashGiven: given });
+  };
+
+  const pressKey = (key: string) =>
+    setEntry((t) => {
+      if (key === ",") return t.includes(",") ? t : (t || "0") + ",";
+      const [, decimals] = t.split(",");
+      if (decimals !== undefined && decimals.length >= 2) return t;
+      return t.length >= 8 ? t : t + key;
+    });
+
   const park = () => {
     updatePos((s) => parkCart(s, stamp()));
     toast("Η απόδειξη μπήκε σε αναμονή");
   };
 
   const empty = state.cart.length === 0;
+  const compact = picking || isMobile;
+  const openCategory = categories.find((c) => c.id === category);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:flex-row md:overflow-hidden">
-      {/* Receipt */}
-      <section className="order-2 flex min-h-[45dvh] flex-col bg-panel text-panel-foreground md:order-1 md:min-h-0 md:w-[35%] md:shrink-0">
-        <header className="flex items-center justify-between gap-3 border-b border-panel-border px-4 py-3">
-          <div className="min-w-0">
-            <p className="truncate text-base font-extrabold tracking-wide">{SHOP_NAME}</p>
-            <p className="text-xs text-panel-muted">Απόδειξη #{state.nextNumber}</p>
-          </div>
-          <span className="shrink-0 rounded-full bg-panel-raised px-3 py-1 text-xs font-semibold text-panel-muted">
-            {itemCount} {itemCount === 1 ? "είδος" : "είδη"}
-          </span>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-          {empty ? (
-            <div className="flex h-full min-h-32 flex-col items-center justify-center gap-2 px-6 text-center text-panel-muted">
-              <ScanBarcode className="size-10 opacity-60" />
-              <p className="text-sm">Σκανάρετε ή πατήστε ένα προϊόν για να ξεκινήσετε.</p>
-            </div>
-          ) : (
-            <ul className="space-y-1.5">
-              {state.cart.map((line) => (
-                <li key={line.productId} className="rounded-xl bg-panel-raised px-3 py-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="min-w-0 flex-1 text-[15px] font-semibold leading-tight">
-                      {line.name}
-                    </p>
-                    <button
-                      type="button"
-                      aria-label={`Διαγραφή ${line.name}`}
-                      onClick={() =>
-                        updatePos((s) => ({ ...s, cart: removeLine(s.cart, line.productId) }))
-                      }
-                      className="-mr-1 -mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg text-panel-muted hover:bg-destructive hover:text-destructive-foreground"
-                    >
-                      <X className="size-5" />
-                    </button>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="Μείωση ποσότητας"
-                        onClick={() =>
-                          updatePos((s) => ({ ...s, cart: changeQty(s.cart, line.productId, -1) }))
-                        }
-                        className="flex size-10 items-center justify-center rounded-lg border border-panel-border bg-panel active:scale-95"
-                      >
-                        <Minus className="size-5" />
-                      </button>
-                      <span className="w-9 text-center text-lg font-bold tabular-nums">
-                        {line.qty}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="Αύξηση ποσότητας"
-                        onClick={() => {
-                          updatePos((s) => ({ ...s, cart: changeQty(s.cart, line.productId, 1) }));
-                          warnIfShort(line.productId);
-                        }}
-                        className="flex size-10 items-center justify-center rounded-lg border border-panel-border bg-panel active:scale-95"
-                      >
-                        <Plus className="size-5" />
-                      </button>
-                      <span className="ml-1 text-sm tabular-nums text-panel-muted">
-                        × {formatMoney(line.price)}
-                      </span>
-                    </div>
-                    <span className="text-lg font-bold tabular-nums">
-                      {formatMoney(lineTotal(line))}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div ref={listEnd} />
-        </div>
-
-        <footer className="space-y-2.5 border-t border-panel-border p-3">
-          <div className="flex items-end justify-between gap-3">
-            <span className="pb-1 text-sm font-bold tracking-[0.2em] text-panel-muted">ΣΥΝΟΛΟ</span>
-            <span className="text-4xl font-extrabold tabular-nums text-highlight lg:text-5xl">
-              {formatMoney(total)}
+    <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden">
+      <header className="flex flex-wrap items-center gap-2 px-3 py-2">
+        <BrandMark />
+        <button
+          type="button"
+          aria-label="Αναμονή απόδειξης"
+          title="Αναμονή"
+          className={barButton}
+          disabled={empty}
+          onClick={park}
+        >
+          <PauseCircle className="size-6" />
+        </button>
+        <button
+          type="button"
+          aria-label={`Ανάκληση απόδειξης (${state.parked.length} σε αναμονή)`}
+          title="Ανάκληση"
+          className={barButton}
+          disabled={state.parked.length === 0}
+          onClick={() => setModal("parked")}
+        >
+          <History className="size-6" />
+          {state.parked.length > 0 && (
+            <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-charge text-xs font-bold text-charge-foreground">
+              {state.parked.length}
             </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <Btn variant="panel" onClick={park} disabled={empty}>
-              <PauseCircle className="size-5" /> Αναμονή
-            </Btn>
-            <Btn
-              variant="panel"
-              onClick={() => setModal("parked")}
-              disabled={state.parked.length === 0}
+          )}
+        </button>
+        <div className="relative order-last min-w-0 basis-full md:order-none md:basis-0 md:flex-1">
+          <ScanBarcode className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submitSearch(query);
+            }}
+            placeholder="Barcode ή όνομα προϊόντος"
+            aria-label="Αναζήτηση προϊόντος ή barcode"
+            enterKeyHint="search"
+            autoComplete="off"
+            className={cn(inputClass, "border-transparent pl-12 pr-12 shadow-soft")}
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Καθαρισμός αναζήτησης"
+              onClick={() => setQuery("")}
+              className="absolute right-1 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent"
             >
-              Ανάκληση
-              <span className="rounded-full bg-highlight px-2 text-sm text-highlight-foreground">
-                {state.parked.length}
-              </span>
-            </Btn>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <Btn variant="cash" size="pay" disabled={empty} onClick={() => setModal("cash")}>
-              <Banknote className="size-6" /> Μετρητά
-            </Btn>
-            <Btn
-              variant="card"
-              size="pay"
-              disabled={empty}
-              onClick={() => finish({ payment: "card" })}
-            >
-              <CreditCard className="size-6" /> Κάρτα
-            </Btn>
-            <Btn variant="credit" size="pay" disabled={empty} onClick={() => setModal("credit")}>
-              <NotebookPen className="size-6" />{" "}
-              <span className="leading-none">Πίστωση / Βερεσέ</span>
-            </Btn>
-          </div>
-        </footer>
-      </section>
-
-      {/* Products */}
-      <section className="order-1 flex max-h-[55dvh] min-w-0 flex-1 flex-col md:order-2 md:max-h-none md:min-h-0">
-        <div className="flex items-center gap-2 p-3 pb-2">
-          <div className="relative min-w-0 flex-1">
-            <ScanBarcode className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") submitSearch(query);
-              }}
-              placeholder="Barcode ή όνομα προϊόντος"
-              aria-label="Αναζήτηση προϊόντος ή barcode"
-              enterKeyHint="search"
-              autoComplete="off"
-              className={cn(inputClass, "h-14 pl-12 pr-12 text-lg")}
-            />
-            {query && (
-              <button
-                type="button"
-                aria-label="Καθαρισμός αναζήτησης"
-                onClick={() => setQuery("")}
-                className="absolute right-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent"
-              >
-                <X className="size-5" />
-              </button>
-            )}
-          </div>
+              <X className="size-5" />
+            </button>
+          )}
+        </div>
+        <div className="ml-auto flex items-center gap-3">
+          <Clock />
           <Link
             to="/admin"
             aria-label="Διαχείριση"
-            className="inline-flex h-14 shrink-0 items-center gap-2 rounded-xl bg-primary px-4 font-semibold text-primary-foreground hover:bg-primary/90"
+            className="inline-flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-4 font-bold text-primary shadow-soft hover:bg-accent"
           >
             <Settings className="size-5" />
             <span className="hidden sm:inline">Διαχείριση</span>
           </Link>
         </div>
+      </header>
 
-        <div className="flex gap-2 overflow-x-auto px-3 pb-2 [scrollbar-width:none]">
-          {[{ id: "all", name: "Όλα" }, ...categories].map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                setCategory(c.id);
-                setQuery("");
-              }}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 md:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+            {/* Receipt */}
+            <section
+              aria-label="Απόδειξη"
               className={cn(
-                "h-12 shrink-0 rounded-xl border px-5 text-base font-semibold transition",
-                category === c.id && !query
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-card text-foreground hover:bg-accent",
+                "flex min-h-[38dvh] min-w-0 flex-col overflow-hidden rounded-2xl bg-card shadow-soft md:min-h-0",
+                picking ? "md:w-[40%] md:shrink-0" : "flex-1",
               )}
             >
-              {c.name}
-            </button>
-          ))}
+              {!compact && (
+                <div className="grid grid-cols-[1fr_6rem_10rem_7rem_3rem] gap-2 border-b border-border px-4 py-3 text-xs font-semibold tracking-wider text-muted-foreground">
+                  <span>ΤΙΤΛΟΣ</span>
+                  <span className="text-right">ΤΙΜΗ €</span>
+                  <span className="text-center">ΠΟΣΟΤΗΤΑ</span>
+                  <span className="text-right">ΣΥΝΟΛΟ €</span>
+                  <span />
+                </div>
+              )}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {empty ? (
+                  <div className="flex h-full min-h-40 flex-col items-center justify-center gap-4 px-6 text-center text-muted-foreground">
+                    <BrandMark large />
+                    <p className="text-sm">
+                      Σκανάρετε ένα προϊόν ή διαλέξτε κατηγορία από κάτω για να ξεκινήσετε.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {state.cart.map((line) => (
+                      <CartRow key={line.productId} line={line} compact={compact} />
+                    ))}
+                  </ul>
+                )}
+                <div ref={listEnd} />
+              </div>
+              <p className="border-t border-border px-4 py-2 text-center text-xs font-bold tracking-wider text-primary">
+                ΑΠΟΔΕΙΞΗ ΛΙΑΝΙΚΗΣ ΠΩΛΗΣΗΣ #{state.nextNumber} · {itemCount}{" "}
+                {itemCount === 1 ? "είδος" : "είδη"}
+              </p>
+            </section>
+
+            {/* Products of the chosen category or search */}
+            {picking && (
+              <section
+                aria-label="Προϊόντα"
+                className="flex max-h-[60dvh] min-w-0 flex-1 flex-col md:max-h-none md:min-h-0"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2">
+                  <p className="min-w-0 truncate text-sm font-bold text-primary">
+                    {query ? `Αναζήτηση «${query}»` : openCategory?.name} · {visible.length}
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Κλείσιμο προϊόντων"
+                    onClick={() => {
+                      setQuery("");
+                      setCategory(null);
+                    }}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card text-primary shadow-soft hover:bg-accent"
+                  >
+                    <X className="size-5" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto pb-1">
+                  {visible.length === 0 ? (
+                    <p className="py-16 text-center text-muted-foreground">
+                      Δεν βρέθηκαν προϊόντα.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4">
+                      {visible.slice(0, MAX_TILES).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => add(p)}
+                          className={cn(
+                            "flex min-h-20 flex-col justify-between rounded-xl border-b-4 bg-card p-2.5 text-left shadow-soft transition active:translate-y-0.5 active:bg-accent",
+                            TILE_EDGE[p.color],
+                          )}
+                        >
+                          <span className="line-clamp-2 text-sm font-bold leading-tight">
+                            {p.name}
+                          </span>
+                          <span className="self-end text-base font-extrabold tabular-nums text-primary">
+                            {formatMoney(p.price)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {visible.length > MAX_TILES && (
+                    <p className="py-4 text-center text-sm text-muted-foreground">
+                      Εμφανίζονται τα πρώτα {MAX_TILES} από {visible.length}. Γράψτε όνομα ή
+                      σκανάρετε για τα υπόλοιπα.
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* Categories */}
+          <nav
+            aria-label="Κατηγορίες"
+            className="flex shrink-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]"
+          >
+            {categories.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                aria-pressed={category === c.id && !query}
+                onClick={() => {
+                  setCategory(category === c.id && !query ? null : c.id);
+                  setQuery("");
+                }}
+                className={cn(
+                  "flex h-14 w-36 shrink-0 items-center justify-center rounded-xl border-b-4 px-2 text-center text-[13px] font-semibold leading-tight shadow-soft transition",
+                  TILE_EDGE[c.color],
+                  category === c.id && !query
+                    ? "bg-accent text-primary"
+                    : "bg-card hover:bg-accent",
+                )}
+              >
+                <span className="line-clamp-2">{c.name}</span>
+              </button>
+            ))}
+            <Link
+              to="/admin"
+              aria-label="Προσθήκη προϊόντων και κατηγοριών στη Διαχείριση"
+              className="flex h-14 w-20 shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-border text-primary hover:bg-accent"
+            >
+              <Plus className="size-7" />
+            </Link>
+          </nav>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-          {visible.length === 0 ? (
-            <p className="py-16 text-center text-muted-foreground">Δεν βρέθηκαν προϊόντα.</p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {visible.slice(0, MAX_TILES).map((p) => (
+        {/* Keypad and payment */}
+        <aside className="flex shrink-0 flex-col gap-2 md:w-72 lg:w-80">
+          <div className="flex min-h-64 flex-1 flex-col overflow-hidden rounded-2xl bg-card shadow-soft">
+            <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+              <span className="text-[11px] font-semibold leading-tight tracking-wider text-muted-foreground">
+                ΠΟΣΟΤΗΤΑ Ή ΕΛΑΒΑ
+              </span>
+              <span
+                className={cn(
+                  "text-2xl font-extrabold tabular-nums",
+                  entry ? "text-primary" : "text-border",
+                )}
+              >
+                {entry || "0"}
+              </span>
+            </div>
+            <div className="grid min-h-0 flex-1 grid-cols-3 grid-rows-4 gap-px bg-border">
+              {KEYS.map((k) => (
                 <button
-                  key={p.id}
+                  key={k}
                   type="button"
-                  onClick={() => add(p)}
-                  className={cn(
-                    "flex min-h-24 flex-col justify-between rounded-2xl p-3 text-left text-tile-foreground shadow-tile transition active:translate-y-0.5 active:brightness-90 lg:min-h-28",
-                    TILE_CLASS[p.color],
-                  )}
+                  onClick={() => pressKey(k)}
+                  className="bg-card text-2xl font-bold text-primary transition active:bg-accent"
                 >
-                  <span className="line-clamp-2 text-base font-bold leading-tight lg:text-lg">
-                    {p.name}
-                  </span>
-                  <span className="self-end rounded-lg bg-foreground/25 px-2 py-0.5 text-base font-bold tabular-nums">
-                    {formatMoney(p.price)}
-                  </span>
+                  {k}
                 </button>
               ))}
+              <button
+                type="button"
+                aria-label="Διαγραφή ψηφίου"
+                onClick={() => setEntry((t) => t.slice(0, -1))}
+                className="flex items-center justify-center bg-card text-primary transition active:bg-accent"
+              >
+                <Delete className="size-7" />
+              </button>
             </div>
-          )}
-          {visible.length > MAX_TILES && (
-            <p className="py-4 text-center text-sm text-muted-foreground">
-              Εμφανίζονται τα πρώτα {MAX_TILES} από {visible.length}. Γράψτε όνομα ή σκανάρετε για
-              τα υπόλοιπα.
-            </p>
-          )}
-        </div>
-      </section>
+          </div>
+
+          <div className="rounded-2xl bg-card px-4 py-2 shadow-soft">
+            <div className="flex items-end justify-between gap-3">
+              <span className="pb-1 text-xs font-bold tracking-[0.2em] text-muted-foreground">
+                ΣΥΝΟΛΟ
+              </span>
+              <span className="text-4xl font-extrabold tabular-nums text-primary">
+                {formatMoney(total)}
+              </span>
+            </div>
+            {last && (
+              <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 border-t border-border pt-1 text-right text-xs font-semibold tabular-nums text-muted-foreground">
+                <dt>ΠΡΟΗΓΟΥΜΕΝΗ ΣΥΝ/ΓΗ ({PAYMENT_LABEL[last.payment]})</dt>
+                <dd>{formatMoney(last.total)}</dd>
+                <dt>ΕΛΑΒΑ</dt>
+                <dd>{formatMoney(last.cashGiven ?? last.total)}</dd>
+                <dt>ΡΕΣΤΑ</dt>
+                <dd>{formatMoney(last.change ?? 0)}</dd>
+              </dl>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            <Btn
+              variant="outline"
+              className="h-16 w-16 border-transparent px-0 text-pay-card shadow-soft"
+              aria-label="Πληρωμή με κάρτα"
+              title="Κάρτα"
+              disabled={empty}
+              onClick={() => finish({ payment: "card" })}
+            >
+              <CreditCard className="size-7" />
+            </Btn>
+            <Btn
+              variant="outline"
+              className="h-16 w-16 border-transparent px-0 text-pay-credit shadow-soft"
+              aria-label="Πίστωση / Βερεσέ"
+              title="Πίστωση / Βερεσέ"
+              disabled={empty}
+              onClick={() => setModal("credit")}
+            >
+              <NotebookPen className="size-7" />
+            </Btn>
+            <Btn
+              variant="charge"
+              className="h-16 flex-1 text-xl font-extrabold"
+              disabled={empty}
+              onClick={charge}
+            >
+              Χρέωση
+            </Btn>
+          </div>
+        </aside>
+      </div>
 
       {modal === "cash" && (
         <CashModal
@@ -429,6 +598,82 @@ export function SaleScreen() {
         </Modal>
       )}
     </div>
+  );
+}
+
+const qtyButton =
+  "flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-primary active:scale-95";
+
+/** One receipt line: table columns on a wide receipt, two rows on a narrow one. */
+function CartRow({ line, compact }: { line: CartLine; compact: boolean }) {
+  const qty = (
+    <div className="flex items-center justify-center gap-1.5">
+      <button
+        type="button"
+        aria-label="Μείωση ποσότητας"
+        onClick={() => updatePos((s) => ({ ...s, cart: changeQty(s.cart, line.productId, -1) }))}
+        className={qtyButton}
+      >
+        <Minus className="size-5" />
+      </button>
+      <span className="w-10 text-center text-lg font-bold tabular-nums">{line.qty}</span>
+      <button
+        type="button"
+        aria-label="Αύξηση ποσότητας"
+        onClick={() => {
+          updatePos((s) => ({ ...s, cart: changeQty(s.cart, line.productId, 1) }));
+          warnIfShort(line.productId);
+        }}
+        className={qtyButton}
+      >
+        <Plus className="size-5" />
+      </button>
+    </div>
+  );
+  const remove = (
+    <button
+      type="button"
+      aria-label={`Διαγραφή ${line.name}`}
+      onClick={() => updatePos((s) => ({ ...s, cart: removeLine(s.cart, line.productId) }))}
+      className="flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive hover:text-destructive-foreground"
+    >
+      <X className="size-5" />
+    </button>
+  );
+
+  if (compact) {
+    return (
+      <li className="px-3 py-2">
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 flex-1 pt-1.5 text-[15px] font-semibold leading-tight">
+            {line.name}
+          </p>
+          {remove}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {qty}
+            <span className="text-sm tabular-nums text-muted-foreground">
+              × {formatMoney(line.price)}
+            </span>
+          </div>
+          <span className="text-lg font-bold tabular-nums">{formatMoney(lineTotal(line))}</span>
+        </div>
+      </li>
+    );
+  }
+  return (
+    <li className="grid grid-cols-[1fr_6rem_10rem_7rem_3rem] items-center gap-2 px-4 py-2">
+      <p className="min-w-0 text-base font-semibold leading-tight">{line.name}</p>
+      <span className="text-right tabular-nums text-muted-foreground">
+        {formatMoney(line.price)}
+      </span>
+      {qty}
+      <span className="text-right text-lg font-bold tabular-nums">
+        {formatMoney(lineTotal(line))}
+      </span>
+      {remove}
+    </li>
   );
 }
 

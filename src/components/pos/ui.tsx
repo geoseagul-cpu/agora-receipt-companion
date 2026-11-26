@@ -15,6 +15,18 @@ export const TILE_CLASS: Record<TileColor, string> = {
   slate: "bg-tile-slate",
 };
 
+/** Light buttons carry their colour as a thick bottom edge. */
+export const TILE_EDGE: Record<TileColor, string> = {
+  red: "border-b-tile-red",
+  orange: "border-b-tile-orange",
+  yellow: "border-b-tile-yellow",
+  green: "border-b-tile-green",
+  teal: "border-b-tile-teal",
+  blue: "border-b-tile-blue",
+  pink: "border-b-tile-pink",
+  slate: "border-b-tile-slate",
+};
+
 const buttonStyles = cva(
   "inline-flex select-none items-center justify-center gap-2 rounded-xl font-semibold transition active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40",
   {
@@ -27,6 +39,7 @@ const buttonStyles = cva(
         panel:
           "border border-panel-border bg-panel-raised text-panel-foreground hover:bg-panel-border",
         highlight: "bg-highlight text-highlight-foreground hover:bg-highlight/90",
+        charge: "bg-charge text-charge-foreground shadow-tile hover:brightness-110",
         cash: "bg-pay-cash text-pay-foreground shadow-tile hover:brightness-110",
         card: "bg-pay-card text-pay-foreground shadow-tile hover:brightness-110",
         credit: "bg-pay-credit text-pay-foreground shadow-tile hover:brightness-110",

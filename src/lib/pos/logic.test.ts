@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  addQtyToCart,
   addToCart,
+  parseTypedAmount,
+  parseTypedQty,
   applyImport,
   calcChange,
   cartTotal,
@@ -275,5 +278,22 @@ describe("ταμείο", () => {
     const second = installCatalog(edited, v2, 2);
     expect(second.products).toHaveLength(1);
     expect(second.products[0]).toMatchObject({ price: 4.5, stock: 12, cost: 4.2688 });
+  });
+
+  it("adds the quantity typed on the keypad before the product", () => {
+    expect(parseTypedQty("3")).toBe(3);
+    expect(parseTypedQty("0")).toBeNull();
+    expect(parseTypedQty("2,5")).toBeNull();
+    expect(parseTypedQty("1000")).toBeNull();
+    const cart = addQtyToCart(addToCart([], cola), cola, 3);
+    expect(cart).toHaveLength(1);
+    expect(cart[0]?.qty).toBe(4);
+    expect(cartTotal(cart)).toBe(6);
+  });
+
+  it("reads the cash amount typed on the keypad", () => {
+    expect(parseTypedAmount("4,50")).toBe(4.5);
+    expect(parseTypedAmount("20")).toBe(20);
+    expect(parseTypedAmount("")).toBeNull();
   });
 });
