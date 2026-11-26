@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { installCatalog } from "./logic";
+import { defaultQuickGroups, installCatalog } from "./logic";
 import type { Catalog, PosState } from "./types";
 
 const STORAGE_KEY = "pos-tameio-v1";
@@ -13,6 +13,7 @@ const EMPTY: PosState = {
   receipts: [],
   closures: [],
   nextNumber: 1,
+  quickGroups: defaultQuickGroups(),
 };
 
 /** Bump when `catalog.json` is replaced, so every device picks up the new list. */

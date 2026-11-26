@@ -6,6 +6,7 @@ import {
   type PaymentMethod,
   type PosState,
   type Product,
+  type QuickGroup,
   type Receipt,
   type ShiftClosure,
 } from "./types";
@@ -375,4 +376,80 @@ export function installCatalog(state: PosState, catalog: Catalog, version: numbe
     });
   });
   return { ...state, products, categories, catalogVersion: version };
+}
+
+/** The owner's eight bottom-row buttons, for products that have no barcode. */
+export const QUICK_GROUP_NAMES = [
+  "ΠΑΙΧΝΙΔΙΑ2",
+  "ΠΑΙΧΝΙΔΙΑ",
+  "Μπισκ/Καραμελες",
+  "ΤΣΙΧΛΕΣ",
+  "Διαφορα",
+  "Ποτα",
+  "Ξ.ΚΑΡΠΟΙ Καφεδες",
+  "ΕΙΣΙΤ.&ΚΑΡΤΕΣ",
+] as const;
+
+/** They start empty: the owner fills them from the sale screen. */
+export const defaultQuickGroups = (): QuickGroup[] =>
+  QUICK_GROUP_NAMES.map((name, i) => ({
+    id: `q${i + 1}`,
+    name,
+    color: TILE_COLORS[i % TILE_COLORS.length] ?? "slate",
+    productIds: [],
+  }));
+
+const mapGroup = (state: PosState, groupId: string, fn: (ids: string[]) => string[]): PosState => ({
+  ...state,
+  quickGroups: state.quickGroups.map((g) =>
+    g.id === groupId ? { ...g, productIds: fn(g.productIds) } : g,
+  ),
+});
+
+/** Puts a product under a bottom-row button; a product appears there only once. */
+export function addToQuickGroup(state: PosState, groupId: string, productId: string): PosState {
+  const group = state.quickGroups.find((g) => g.id === groupId);
+  if (!group || group.productIds.includes(productId)) return state;
+  if (!state.products.some((p) => p.id === productId)) return state;
+  return mapGroup(state, groupId, (ids) => [...ids, productId]);
+}
+
+/** Takes the product off the button only; the product itself stays in the shop's list. */
+export const removeFromQuickGroup = (state: PosState, groupId: string, productId: string) =>
+  mapGroup(state, groupId, (ids) => ids.filter((id) => id !== productId));
+
+/** A new product without barcode, made straight from the sale screen and placed under a button. */
+export function createQuickProduct(
+  state: PosState,
+  groupId: string,
+  input: { name: string; price: number },
+  makeId: () => string,
+): PosState {
+  const group = state.quickGroups.find((g) => g.id === groupId);
+  const name = input.name.trim();
+  if (!group) throw new Error("Η κατηγορία δεν υπάρχει.");
+  if (!name) throw new Error("Γράψτε το όνομα του προϊόντος.");
+  if (!(input.price >= 0)) throw new Error("Η τιμή δεν είναι έγκυρη.");
+  const same = state.products.find((p) => normalizeText(p.name) === normalizeText(name));
+  if (same) return addToQuickGroup(state, groupId, same.id);
+  let categories = state.categories;
+  let category = categories.find((c) => normalizeText(c.name) === normalizeText(group.name));
+  if (!category) {
+    category = { id: makeId(), name: group.name };
+    categories = [...categories, category];
+  }
+  const product: Product = {
+    id: makeId(),
+    name,
+    barcode: "",
+    price: round2(input.price),
+    stock: 0,
+    categoryId: category.id,
+    color: group.color,
+  };
+  return addToQuickGroup(
+    { ...state, categories, products: [...state.products, product] },
+    groupId,
+    product.id,
+  );
 }

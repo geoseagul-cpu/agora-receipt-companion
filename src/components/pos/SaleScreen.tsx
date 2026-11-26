@@ -5,6 +5,7 @@ import {
   History,
   Minus,
   NotebookPen,
+  Pencil,
   PauseCircle,
   Plus,
   ScanBarcode,
@@ -20,6 +21,8 @@ import {
   PAYMENT_LABEL,
   SHOP_NAME,
   addQtyToCart,
+  addToQuickGroup,
+  createQuickProduct,
   calcChange,
   cartTotal,
   changeQty,
@@ -34,15 +37,17 @@ import {
   parseTypedQty,
   productBarcodes,
   recallParked,
+  removeFromQuickGroup,
   removeLine,
   stockWarning,
   type SaleInput,
 } from "@/lib/pos/logic";
 import { getPos, newId, stamp, updatePos, usePos } from "@/lib/pos/store";
-import type { CartLine, Product, TileColor } from "@/lib/pos/types";
-import { Btn, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
+import type { CartLine, Product, QuickGroup } from "@/lib/pos/types";
+import { parsePrice } from "@/lib/pos/import";
+import { Btn, Field, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
 
-type ModalKind = null | "cash" | "credit" | "parked";
+type ModalKind = null | "cash" | "credit" | "parked" | "button";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
@@ -109,28 +114,24 @@ export function SaleScreen() {
   const itemCount = state.cart.reduce((n, l) => n + l.qty, 0);
   const last = state.receipts.at(-1);
 
-  const categories = useMemo(() => {
-    const color = new Map<string, TileColor>();
-    for (const p of state.products) if (!color.has(p.categoryId)) color.set(p.categoryId, p.color);
-    return state.categories.flatMap((c) => {
-      const edge = color.get(c.id);
-      return edge ? [{ ...c, color: edge }] : [];
-    });
-  }, [state.categories, state.products]);
+  /** While on, tapping a product takes it off the open button instead of selling it. */
+  const [removing, setRemoving] = useState(false);
+  const categories = state.quickGroups;
 
   const picking = query !== "" || category !== null;
   const visible = useMemo(() => {
     const q = normalizeText(query);
-    if (!q && category === null) return [];
-    return state.products.filter((p) => {
-      if (q) {
-        return (
-          normalizeText(p.name).includes(q) || productBarcodes(p).some((code) => code.includes(q))
-        );
-      }
-      return p.categoryId === category;
-    });
-  }, [state.products, query, category]);
+    if (q) {
+      return state.products.filter(
+        (p) =>
+          normalizeText(p.name).includes(q) || productBarcodes(p).some((code) => code.includes(q)),
+      );
+    }
+    const group = state.quickGroups.find((g) => g.id === category);
+    if (!group) return [];
+    const byId = new Map(state.products.map((p) => [p.id, p]));
+    return group.productIds.flatMap((id) => byId.get(id) ?? []);
+  }, [state.products, state.quickGroups, query, category]);
 
   const add = useCallback((product: Product) => {
     let qty = 1;
@@ -244,7 +245,8 @@ export function SaleScreen() {
 
   const empty = state.cart.length === 0;
   const compact = picking || isMobile;
-  const openCategory = categories.find((c) => c.id === category);
+  const openCategory = query ? undefined : categories.find((c) => c.id === category);
+  const takingOff = removing && openCategory !== undefined;
 
   return (
     <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden">
@@ -366,12 +368,39 @@ export function SaleScreen() {
                   <p className="min-w-0 truncate text-sm font-bold text-primary">
                     {query ? `Αναζήτηση «${query}»` : openCategory?.name} · {visible.length}
                   </p>
+                  {openCategory && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Αφαίρεση προϊόντων από το κουμπί"
+                        aria-pressed={takingOff}
+                        onClick={() => setRemoving((v) => !v)}
+                        className={cn(
+                          "ml-auto flex size-10 shrink-0 items-center justify-center rounded-lg shadow-soft",
+                          takingOff
+                            ? "bg-destructive text-destructive-foreground"
+                            : "bg-card text-primary hover:bg-accent",
+                        )}
+                      >
+                        <Pencil className="size-5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Προσθήκη προϊόντος στο ${openCategory.name}`}
+                        onClick={() => setModal("button")}
+                        className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card text-primary shadow-soft hover:bg-accent"
+                      >
+                        <Plus className="size-5" />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     aria-label="Κλείσιμο προϊόντων"
                     onClick={() => {
                       setQuery("");
                       setCategory(null);
+                      setRemoving(false);
                     }}
                     className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card text-primary shadow-soft hover:bg-accent"
                   >
@@ -381,7 +410,9 @@ export function SaleScreen() {
                 <div className="min-h-0 flex-1 overflow-y-auto pb-1">
                   {visible.length === 0 ? (
                     <p className="py-16 text-center text-muted-foreground">
-                      Δεν βρέθηκαν προϊόντα.
+                      {openCategory
+                        ? "Το κουμπί είναι κενό. Πατήστε + για να βάλετε προϊόντα."
+                        : "Δεν βρέθηκαν προϊόντα."}
                     </p>
                   ) : (
                     <div className="grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -389,12 +420,22 @@ export function SaleScreen() {
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => add(p)}
+                          aria-label={takingOff ? `Αφαίρεση ${p.name} από το κουμπί` : undefined}
+                          onClick={() =>
+                            takingOff && openCategory
+                              ? updatePos((s) => removeFromQuickGroup(s, openCategory.id, p.id))
+                              : add(p)
+                          }
                           className={cn(
-                            "flex min-h-20 flex-col justify-between rounded-xl border-b-4 bg-card p-2.5 text-left shadow-soft transition active:translate-y-0.5 active:bg-accent",
+                            "relative flex min-h-20 flex-col justify-between rounded-xl border-b-4 bg-card p-2.5 text-left shadow-soft transition active:translate-y-0.5 active:bg-accent",
                             TILE_EDGE[p.color],
                           )}
                         >
+                          {takingOff && (
+                            <span className="absolute -right-1 -top-1 flex size-7 items-center justify-center rounded-full bg-destructive text-destructive-foreground">
+                              <X className="size-4" />
+                            </span>
+                          )}
                           <span className="line-clamp-2 text-sm font-bold leading-tight">
                             {p.name}
                           </span>
@@ -429,9 +470,10 @@ export function SaleScreen() {
                 onClick={() => {
                   setCategory(category === c.id && !query ? null : c.id);
                   setQuery("");
+                  setRemoving(false);
                 }}
                 className={cn(
-                  "flex h-14 w-36 shrink-0 items-center justify-center rounded-xl border-b-4 px-2 text-center text-[13px] font-semibold leading-tight shadow-soft transition",
+                  "flex h-14 min-w-24 flex-1 items-center justify-center rounded-xl border-b-4 px-2 text-center text-[13px] font-semibold leading-tight shadow-soft transition",
                   TILE_EDGE[c.color],
                   category === c.id && !query
                     ? "bg-accent text-primary"
@@ -441,13 +483,14 @@ export function SaleScreen() {
                 <span className="line-clamp-2">{c.name}</span>
               </button>
             ))}
-            <Link
-              to="/admin"
-              aria-label="Προσθήκη προϊόντων και κατηγοριών στη Διαχείριση"
+            <button
+              type="button"
+              aria-label="Προσθήκη προϊόντος σε κουμπί"
+              onClick={() => setModal("button")}
               className="flex h-14 w-20 shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-border text-primary hover:bg-accent"
             >
               <Plus className="size-7" />
-            </Link>
+            </button>
           </nav>
         </div>
 
@@ -555,6 +598,17 @@ export function SaleScreen() {
           total={total}
           onClose={() => setModal(null)}
           onPick={(customerId) => finish({ payment: "credit", customerId })}
+        />
+      )}
+      {modal === "button" && (
+        <AddToButtonModal
+          groups={categories}
+          initial={openCategory?.id ?? categories[0]?.id ?? ""}
+          onClose={() => setModal(null)}
+          onPicked={(id) => {
+            setQuery("");
+            setCategory(id);
+          }}
         />
       )}
       {modal === "parked" && (
@@ -814,6 +868,143 @@ function CreditModal({
           <UserPlus className="size-5" /> Νέος πελάτης «{search.trim()}» και χρέωση
         </Btn>
       )}
+    </Modal>
+  );
+}
+
+/** Fills a bottom-row button: pick a product of the shop's list or make one without barcode. */
+function AddToButtonModal({
+  groups,
+  initial,
+  onClose,
+  onPicked,
+}: {
+  groups: QuickGroup[];
+  initial: string;
+  onClose: () => void;
+  onPicked: (groupId: string) => void;
+}) {
+  const { products } = usePos();
+  const [groupId, setGroupId] = useState(initial);
+  const [search, setSearch] = useState("");
+  const [name, setName] = useState("");
+  const [price, setPrice] = useState("");
+  const group = groups.find((g) => g.id === groupId);
+  const q = normalizeText(search);
+  const found = useMemo(
+    () =>
+      q.length < 2
+        ? []
+        : products
+            .filter(
+              (p) =>
+                normalizeText(p.name).includes(q) ||
+                productBarcodes(p).some((code) => code.includes(q)),
+            )
+            .slice(0, 30),
+    [products, q],
+  );
+
+  const choose = (id: string) => {
+    setGroupId(id);
+    onPicked(id);
+  };
+
+  const create = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = parsePrice({ text: price, value: price });
+    if (amount === null) {
+      toast.error("Η τιμή δεν είναι έγκυρη.");
+      return;
+    }
+    try {
+      updatePos((s) => createQuickProduct(s, groupId, { name, price: amount }, newId));
+      onPicked(groupId);
+      toast.success(`Το «${name.trim()}» μπήκε στο ${group?.name ?? "κουμπί"}.`);
+      setName("");
+      setPrice("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Το προϊόν δεν προστέθηκε.");
+    }
+  };
+
+  return (
+    <Modal title="Προσθήκη προϊόντος σε κουμπί" onClose={onClose} wide>
+      <div className="flex flex-wrap gap-2">
+        {groups.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            aria-pressed={g.id === groupId}
+            onClick={() => choose(g.id)}
+            className={cn(
+              "h-11 rounded-xl border-b-4 px-3 text-sm font-semibold shadow-soft",
+              TILE_EDGE[g.color],
+              g.id === groupId ? "bg-primary text-primary-foreground" : "bg-muted",
+            )}
+          >
+            {g.name}
+          </button>
+        ))}
+      </div>
+
+      <form onSubmit={create} className="mt-4 rounded-xl border border-border p-3">
+        <p className="mb-2 text-sm font-bold text-primary">Νέο προϊόν χωρίς barcode</p>
+        <div className="grid grid-cols-[1fr_7rem_auto] items-end gap-2">
+          <Field label="Όνομα">
+            <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
+          </Field>
+          <Field label="Τιμή (€)">
+            <input
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              inputMode="decimal"
+              placeholder="0,00"
+              className={inputClass}
+            />
+          </Field>
+          <Btn type="submit" disabled={!group}>
+            <Plus className="size-5" /> Προσθήκη
+          </Btn>
+        </div>
+      </form>
+
+      <div className="mt-4">
+        <Field label="Ή διαλέξτε προϊόν που υπάρχει ήδη">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Όνομα ή barcode"
+            className={inputClass}
+          />
+        </Field>
+        <ul className="mt-2 space-y-1.5">
+          {found.map((p) => {
+            const inside = group?.productIds.includes(p.id) ?? false;
+            return (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  disabled={inside || !group}
+                  onClick={() => {
+                    updatePos((s) => addToQuickGroup(s, groupId, p.id));
+                    onPicked(groupId);
+                  }}
+                  className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-border px-3 py-1.5 text-left hover:bg-accent disabled:opacity-50"
+                >
+                  <span className="min-w-0 truncate font-semibold">{p.name}</span>
+                  <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                    {inside ? "Υπάρχει ήδη" : formatMoney(p.price)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {q.length >= 2 && found.length === 0 && (
+          <p className="py-4 text-center text-muted-foreground">Δεν βρέθηκαν προϊόντα.</p>
+        )}
+      </div>
     </Modal>
   );
 }

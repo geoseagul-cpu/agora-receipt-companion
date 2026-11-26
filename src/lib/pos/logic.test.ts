@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   addQtyToCart,
+  addToQuickGroup,
+  createQuickProduct,
+  defaultQuickGroups,
+  removeFromQuickGroup,
   addToCart,
   parseTypedAmount,
   parseTypedQty,
@@ -49,6 +53,7 @@ const base = (): PosState => ({
   receipts: [],
   closures: [],
   nextNumber: 1,
+  quickGroups: defaultQuickGroups(),
 });
 
 const sell = (
@@ -295,5 +300,55 @@ describe("ταμείο", () => {
     expect(parseTypedAmount("4,50")).toBe(4.5);
     expect(parseTypedAmount("20")).toBe(20);
     expect(parseTypedAmount("")).toBeNull();
+  });
+});
+
+describe("bottom-row buttons", () => {
+  const start: PosState = {
+    products: [cola],
+    categories: [],
+    customers: [],
+    cart: [],
+    parked: [],
+    receipts: [],
+    closures: [],
+    nextNumber: 1,
+    quickGroups: defaultQuickGroups(),
+  };
+
+  it("starts with the owner's eight buttons, all empty", () => {
+    expect(start.quickGroups.map((g) => g.name)).toEqual([
+      "ΠΑΙΧΝΙΔΙΑ2",
+      "ΠΑΙΧΝΙΔΙΑ",
+      "Μπισκ/Καραμελες",
+      "ΤΣΙΧΛΕΣ",
+      "Διαφορα",
+      "Ποτα",
+      "Ξ.ΚΑΡΠΟΙ Καφεδες",
+      "ΕΙΣΙΤ.&ΚΑΡΤΕΣ",
+    ]);
+    expect(start.quickGroups.every((g) => g.productIds.length === 0)).toBe(true);
+  });
+
+  it("adds a product to a button once and removes it without deleting the product", () => {
+    const twice = addToQuickGroup(addToQuickGroup(start, "q4", "p1"), "q4", "p1");
+    expect(twice.quickGroups[3]?.productIds).toEqual(["p1"]);
+    const off = removeFromQuickGroup(twice, "q4", "p1");
+    expect(off.quickGroups[3]?.productIds).toEqual([]);
+    expect(off.products).toHaveLength(1);
+  });
+
+  it("creates a product without barcode under the chosen button", () => {
+    let n = 0;
+    const next = createQuickProduct(
+      start,
+      "q6",
+      { name: " Ούζο ποτήρι ", price: 2.5 },
+      () => `n${++n}`,
+    );
+    const made = next.products.at(-1);
+    expect(made).toMatchObject({ name: "Ούζο ποτήρι", price: 2.5, barcode: "" });
+    expect(next.quickGroups[5]?.productIds).toEqual([made?.id]);
+    expect(next.products).toHaveLength(2);
   });
 });

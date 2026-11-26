@@ -77,6 +77,14 @@ export interface ShiftClosure {
   credit: number;
 }
 
+/** A button on the bottom row of the sale screen and the products it opens. */
+export interface QuickGroup {
+  id: string;
+  name: string;
+  color: TileColor;
+  productIds: string[];
+}
+
 export interface PosState {
   products: Product[];
   categories: Category[];
@@ -86,6 +94,7 @@ export interface PosState {
   receipts: Receipt[];
   closures: ShiftClosure[];
   nextNumber: number;
+  quickGroups: QuickGroup[];
   /** Version of the built-in product list already added to this device. */
   catalogVersion?: number;
 }
