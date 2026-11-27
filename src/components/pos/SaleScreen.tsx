@@ -480,7 +480,7 @@ export function SaleScreen() {
                     : "bg-card hover:bg-accent",
                 )}
               >
-                <span className="line-clamp-2">{c.name}</span>
+                <span className="line-clamp-2 [overflow-wrap:anywhere]">{c.name}</span>
               </button>
             ))}
             <button
