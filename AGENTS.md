@@ -38,3 +38,4 @@ use the editor.
 - A product has one main `barcode` plus optional `extraBarcodes`; always match codes through `hasBarcode`/`productBarcodes`. Why: suppliers reuse one product under several barcodes.
 - Stock changes only inside `completeSale` (and explicit edits/imports); read it through `stockOf`, which treats a missing value as zero. Why: one place decides what a sale does to inventory.
 - `installCatalog` only fills fields a previously installed catalog product lacks (matched by its `k<index>` id). Why: a new catalog version must not overwrite prices or stock changed on the device.
+- The sale screen's bottom-row buttons are `quickGroups` in the state (a name, a color and a list of product ids), separate from back-office `categories`; change them only through `addToQuickGroup`/`removeFromQuickGroup`/`createQuickProduct`. Why: the owner's buttons hold hand-picked products, while catalog categories stay for the back office.
