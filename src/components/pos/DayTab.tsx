@@ -7,6 +7,8 @@ import {
   formatMoney,
   formatTime,
   openReceipts,
+  lineText,
+  receiptLabel,
   receiptsToCsv,
   shiftSummary,
 } from "@/lib/pos/logic";
@@ -46,7 +48,10 @@ export function DayTab() {
           <p className="text-3xl font-extrabold tabular-nums text-primary">
             {formatMoney(summary.total)}
           </p>
-          <p className="text-sm text-panel-muted">{summary.count} αποδείξεις</p>
+          <p className="text-sm text-panel-muted">
+            {summary.count} αποδείξεις
+            {summary.waste > 0 && ` · ${summary.waste} καταστροφής`}
+          </p>
         </div>
         {(["cash", "card", "credit"] as const).map((m) => (
           <div
@@ -92,13 +97,13 @@ export function DayTab() {
               #{r.number}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm">
-                {r.lines.map((l) => `${l.qty}× ${l.name}`).join(", ")}
-              </p>
+              <p className="truncate text-sm">{r.lines.map(lineText).join(", ")}</p>
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 {formatTime(r.createdAt)}
-                <span className={cn("size-2.5 rounded-full", PAY_DOT[r.payment])} />
-                {PAYMENT_LABEL[r.payment]}
+                {r.kind !== "waste" && (
+                  <span className={cn("size-2.5 rounded-full", PAY_DOT[r.payment])} />
+                )}
+                {receiptLabel(r)}
                 {r.customerName && ` · ${r.customerName}`}
               </p>
             </div>

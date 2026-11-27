@@ -43,9 +43,25 @@ export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
 export const normalizeText = (s: string) =>
   s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 
-export const lineTotal = (line: CartLine) => round2(line.price * line.qty);
+/** A returned line counts against the receipt. */
+const signedQty = (line: CartLine) => (line.refund ? -line.qty : line.qty);
+
+export const lineTotal = (line: CartLine) => round2(line.price * signedQty(line));
 export const cartTotal = (lines: CartLine[]) =>
-  round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0));
+  round2(lines.reduce((sum, l) => sum + l.price * signedQty(l), 0));
+
+/** Turns a receipt line into a return of the product, or back into a sale. */
+export const toggleRefund = (cart: CartLine[], productId: string): CartLine[] =>
+  cart.map((l) => {
+    if (l.productId !== productId) return l;
+    const { refund, ...sale } = l;
+    return refund ? sale : { ...sale, refund: true };
+  });
+
+export const lineText = (l: CartLine) => `${l.refund ? "Επιστροφή " : ""}${l.qty}× ${l.name}`;
+
+export const receiptLabel = (r: Receipt) =>
+  r.kind === "waste" ? "Καταστροφή" : PAYMENT_LABEL[r.payment];
 
 export const addToCart = (cart: CartLine[], product: Product): CartLine[] =>
   addQtyToCart(cart, product, 1);
@@ -149,17 +165,46 @@ export function completeSale(
     );
   }
 
-  const sold = new Map<string, number>();
-  for (const line of state.cart)
-    sold.set(line.productId, (sold.get(line.productId) ?? 0) + line.qty);
-
   return {
     ...state,
-    products: state.products.map((p) => {
-      const qty = sold.get(p.id);
-      return qty === undefined ? p : { ...p, stock: stockOf(p) - qty };
-    }),
+    products: takeFromStock(state.products, state.cart),
     customers,
+    cart: [],
+    receipts: [...state.receipts, receipt],
+    nextNumber: state.nextNumber + 1,
+  };
+}
+
+/** Sold lines leave the stock, returned lines go back into it. */
+function takeFromStock(products: Product[], lines: CartLine[]): Product[] {
+  const sold = new Map<string, number>();
+  for (const line of lines)
+    sold.set(line.productId, (sold.get(line.productId) ?? 0) + signedQty(line));
+  return products.map((p) => {
+    const qty = sold.get(p.id);
+    return qty === undefined ? p : { ...p, stock: stockOf(p) - qty };
+  });
+}
+
+/**
+ * Goods the shop used up itself: the receipt is kept at zero value so the till
+ * does not grow, and the stock goes down exactly as with a sale.
+ */
+export function completeWaste(state: PosState, meta: { id: string; now: string }): PosState {
+  if (state.cart.length === 0) throw new Error("Η απόδειξη είναι άδεια.");
+  const lines = state.cart.map(({ refund: _refund, ...l }) => ({ ...l, price: 0 }));
+  const receipt: Receipt = {
+    id: meta.id,
+    number: state.nextNumber,
+    createdAt: meta.now,
+    lines,
+    total: 0,
+    payment: "cash",
+    kind: "waste",
+  };
+  return {
+    ...state,
+    products: takeFromStock(state.products, lines),
     cart: [],
     receipts: [...state.receipts, receipt],
     nextNumber: state.nextNumber + 1,
@@ -211,7 +256,15 @@ export function shiftSummary(receipts: Receipt[]) {
   const cash = sum("cash");
   const card = sum("card");
   const credit = sum("credit");
-  return { count: receipts.length, cash, card, credit, total: round2(cash + card + credit) };
+  const waste = receipts.filter((r) => r.kind === "waste").length;
+  return {
+    count: receipts.length - waste,
+    waste,
+    cash,
+    card,
+    credit,
+    total: round2(cash + card + credit),
+  };
 }
 
 export function closeShift(state: PosState, meta: { id: string; now: string }): PosState {
@@ -241,9 +294,9 @@ export function receiptsToCsv(receipts: Receipt[]): string {
       String(r.number),
       d.toLocaleDateString("el-GR"),
       formatTime(r.createdAt),
-      PAYMENT_LABEL[r.payment],
+      receiptLabel(r),
       r.customerName ?? "",
-      r.lines.map((l) => `${l.qty}x ${l.name}`).join(", "),
+      r.lines.map(lineText).join(", "),
       r.total,
     ]);
   }

@@ -1,16 +1,15 @@
 import { Link } from "@tanstack/react-router";
 import {
+  ChevronUp,
   CreditCard,
   Delete,
   History,
   Minus,
-  NotebookPen,
   Pencil,
   PauseCircle,
   Plus,
   ScanBarcode,
   Settings,
-  UserPlus,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,6 +26,10 @@ import {
   cartTotal,
   changeQty,
   completeSale,
+  completeWaste,
+  lineText,
+  receiptLabel,
+  toggleRefund,
   findByBarcode,
   formatMoney,
   formatTime,
@@ -47,7 +50,7 @@ import type { CartLine, Product, QuickGroup } from "@/lib/pos/types";
 import { parsePrice } from "@/lib/pos/import";
 import { Btn, Field, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
 
-type ModalKind = null | "cash" | "credit" | "parked" | "button";
+type ModalKind = null | "cash" | "parked" | "button";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
@@ -61,8 +64,8 @@ const barButton =
 function warnIfShort(productId: string) {
   const { products, cart } = getPos();
   const product = products.find((p) => p.id === productId);
-  const qty = cart.find((l) => l.productId === productId)?.qty ?? 0;
-  const warning = product ? stockWarning(product, qty) : null;
+  const line = cart.find((l) => l.productId === productId);
+  const warning = product && !line?.refund ? stockWarning(product, line?.qty ?? 0) : null;
   if (warning) toast.warning(warning, { id: `stock-${productId}` });
 }
 
@@ -110,8 +113,10 @@ export function SaleScreen() {
   entryRef.current = entry;
   const listEnd = useRef<HTMLDivElement>(null);
 
-  const total = cartTotal(state.cart);
-  const itemCount = state.cart.reduce((n, l) => n + l.qty, 0);
+  /** On for one receipt only: goods the shop uses up itself, at zero value. */
+  const [waste, setWaste] = useState(false);
+  const [kindMenu, setKindMenu] = useState(false);
+  const total = waste ? 0 : cartTotal(state.cart);
   const last = state.receipts.at(-1);
 
   /** While on, tapping a product takes it off the open button instead of selling it. */
@@ -213,7 +218,11 @@ export function SaleScreen() {
         input.payment === "cash" && input.cashGiven !== undefined
           ? ` · Ρέστα ${formatMoney(calcChange(sum, input.cashGiven))}`
           : "";
-      toast.success(`Απόδειξη #${number} · ${formatMoney(sum)}${change}`);
+      toast.success(
+        sum < 0
+          ? `Απόδειξη #${number} · Επιστροφή ${formatMoney(-sum)} (${PAYMENT_LABEL[input.payment]})`
+          : `Απόδειξη #${number} · ${PAYMENT_LABEL[input.payment]} ${formatMoney(sum)}${change}`,
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Η πώληση δεν ολοκληρώθηκε.");
     }
@@ -221,6 +230,20 @@ export function SaleScreen() {
 
   /** Cash: an amount typed on the keypad is what the customer gave; otherwise ask. */
   const charge = () => {
+    if (waste) {
+      try {
+        const number = getPos().nextNumber;
+        updatePos((s) => completeWaste(s, stamp()));
+        toast.success(`Απόδειξη καταστροφής #${number} · το απόθεμα ενημερώθηκε`);
+        setWaste(false);
+        setEntry("");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Η απόδειξη δεν ολοκληρώθηκε.");
+      }
+      return;
+    }
+    // Returns only, or returns equal to the sales: nothing to receive from the customer.
+    if (total <= 0) return finish({ payment: "cash" });
     if (!entry) return setModal("cash");
     const given = parseTypedAmount(entry);
     if (given === null || given < total) {
@@ -346,16 +369,62 @@ export function SaleScreen() {
                 ) : (
                   <ul className="divide-y divide-border">
                     {state.cart.map((line) => (
-                      <CartRow key={line.productId} line={line} compact={compact} />
+                      <CartRow key={line.productId} line={line} compact={compact} waste={waste} />
                     ))}
                   </ul>
                 )}
                 <div ref={listEnd} />
               </div>
-              <p className="border-t border-border px-4 py-2 text-center text-xs font-bold tracking-wider text-primary">
-                ΑΠΟΔΕΙΞΗ ΛΙΑΝΙΚΗΣ ΠΩΛΗΣΗΣ #{state.nextNumber} · {itemCount}{" "}
-                {itemCount === 1 ? "είδος" : "είδη"}
-              </p>
+              <div className="relative border-t border-border">
+                {kindMenu && (
+                  <div
+                    role="menu"
+                    className="absolute inset-x-2 bottom-full mb-1 overflow-hidden rounded-xl border border-border bg-card shadow-tile"
+                  >
+                    {[
+                      { on: false, label: "Απόδειξη λιανικής πώλησης", hint: "Κανονική πώληση" },
+                      {
+                        on: true,
+                        label: "Απόδειξη καταστροφής",
+                        hint: "Κατανάλωση καταστήματος: μηδενική αξία, αφαιρείται από το απόθεμα",
+                      },
+                    ].map((o) => (
+                      <button
+                        key={o.label}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={waste === o.on}
+                        onClick={() => {
+                          setWaste(o.on);
+                          setKindMenu(false);
+                        }}
+                        className={cn(
+                          "flex min-h-14 w-full flex-col justify-center px-4 py-2 text-left hover:bg-accent",
+                          waste === o.on && "bg-accent",
+                        )}
+                      >
+                        <span className="font-bold text-primary">{o.label}</span>
+                        <span className="text-xs text-muted-foreground">{o.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={kindMenu}
+                  onClick={() => setKindMenu((v) => !v)}
+                  className={cn(
+                    "flex h-11 w-full items-center justify-center gap-2 text-xs font-bold tracking-wider transition active:bg-accent",
+                    waste
+                      ? "bg-destructive text-destructive-foreground"
+                      : "text-primary hover:bg-accent",
+                  )}
+                >
+                  {waste ? "ΑΠΟΔΕΙΞΗ ΚΑΤΑΣΤΡΟΦΗΣ" : "ΑΠΟΔΕΙΞΗ ΛΙΑΝΙΚΗΣ ΠΩΛΗΣΗΣ"}
+                  <ChevronUp className={cn("size-4 transition", kindMenu && "rotate-180")} />
+                </button>
+              </div>
             </section>
 
             {/* Products of the chosen category or search */}
@@ -421,11 +490,15 @@ export function SaleScreen() {
                           key={p.id}
                           type="button"
                           aria-label={takingOff ? `Αφαίρεση ${p.name} από το κουμπί` : undefined}
-                          onClick={() =>
-                            takingOff && openCategory
-                              ? updatePos((s) => removeFromQuickGroup(s, openCategory.id, p.id))
-                              : add(p)
-                          }
+                          onClick={() => {
+                            if (takingOff && openCategory) {
+                              updatePos((s) => removeFromQuickGroup(s, openCategory.id, p.id));
+                              return;
+                            }
+                            add(p);
+                            // Found by typing: the suggestions go away once one is chosen.
+                            if (query) setQuery("");
+                          }}
                           className={cn(
                             "relative flex min-h-20 flex-col justify-between rounded-xl border-b-4 bg-card p-2.5 text-left shadow-soft transition active:translate-y-0.5 active:bg-accent",
                             TILE_EDGE[p.color],
@@ -543,7 +616,7 @@ export function SaleScreen() {
             </div>
             {last && (
               <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 border-t border-border pt-1 text-right text-xs font-semibold tabular-nums text-muted-foreground">
-                <dt>ΠΡΟΗΓΟΥΜΕΝΗ ΣΥΝ/ΓΗ ({PAYMENT_LABEL[last.payment]})</dt>
+                <dt>ΠΡΟΗΓΟΥΜΕΝΗ ΣΥΝ/ΓΗ ({receiptLabel(last)})</dt>
                 <dd>{formatMoney(last.total)}</dd>
                 <dt>ΕΛΑΒΑ</dt>
                 <dd>{formatMoney(last.cashGiven ?? last.total)}</dd>
@@ -559,28 +632,18 @@ export function SaleScreen() {
               className="h-16 w-16 border-transparent px-0 text-pay-card shadow-soft"
               aria-label="Πληρωμή με κάρτα"
               title="Κάρτα"
-              disabled={empty}
+              disabled={empty || waste}
               onClick={() => finish({ payment: "card" })}
             >
               <CreditCard className="size-7" />
             </Btn>
             <Btn
-              variant="outline"
-              className="h-16 w-16 border-transparent px-0 text-pay-credit shadow-soft"
-              aria-label="Πίστωση / Βερεσέ"
-              title="Πίστωση / Βερεσέ"
-              disabled={empty}
-              onClick={() => setModal("credit")}
-            >
-              <NotebookPen className="size-7" />
-            </Btn>
-            <Btn
-              variant="charge"
+              variant={waste ? "danger" : "charge"}
               className="h-16 flex-1 text-xl font-extrabold"
               disabled={empty}
               onClick={charge}
             >
-              Χρέωση
+              {waste ? "Καταστροφή" : total < 0 ? "Επιστροφή" : "Χρέωση"}
             </Btn>
           </div>
         </aside>
@@ -591,13 +654,6 @@ export function SaleScreen() {
           total={total}
           onClose={() => setModal(null)}
           onPay={(cashGiven) => finish({ payment: "cash", cashGiven })}
-        />
-      )}
-      {modal === "credit" && (
-        <CreditModal
-          total={total}
-          onClose={() => setModal(null)}
-          onPick={(customerId) => finish({ payment: "credit", customerId })}
         />
       )}
       {modal === "button" && (
@@ -622,8 +678,7 @@ export function SaleScreen() {
                 <div className="min-w-0 flex-1">
                   <p className="font-bold tabular-nums">{formatMoney(cartTotal(p.lines))}</p>
                   <p className="truncate text-sm text-muted-foreground">
-                    {formatTime(p.createdAt)} ·{" "}
-                    {p.lines.map((l) => `${l.qty}× ${l.name}`).join(", ")}
+                    {formatTime(p.createdAt)} · {p.lines.map(lineText).join(", ")}
                   </p>
                 </div>
                 <Btn
@@ -655,11 +710,65 @@ export function SaleScreen() {
   );
 }
 
+/** How far a receipt line must be dragged to become a return. */
+const SWIPE_DISTANCE = 70;
+
 const qtyButton =
   "flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-primary active:scale-95";
 
 /** One receipt line: table columns on a wide receipt, two rows on a narrow one. */
-function CartRow({ line, compact }: { line: CartLine; compact: boolean }) {
+function CartRow({ line, compact, waste }: { line: CartLine; compact: boolean; waste: boolean }) {
+  // Dragging the line sideways turns it into a return of the product, and back.
+  const [dx, setDx] = useState(0);
+  const dragFrom = useRef<number | null>(null);
+  const refund = line.refund === true && !waste;
+  const price = waste ? 0 : line.price;
+  const sum = waste ? 0 : lineTotal(line);
+  const swipe = waste
+    ? {}
+    : {
+        onPointerDown: (e: React.PointerEvent<HTMLLIElement>) => {
+          if ((e.target as Element).closest("button")) return;
+          dragFrom.current = e.clientX;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        },
+        onPointerMove: (e: React.PointerEvent<HTMLLIElement>) => {
+          if (dragFrom.current === null) return;
+          setDx(Math.max(-140, Math.min(140, e.clientX - dragFrom.current)));
+        },
+        onPointerUp: (e: React.PointerEvent<HTMLLIElement>) => {
+          if (dragFrom.current === null) return;
+          const moved = e.clientX - dragFrom.current;
+          dragFrom.current = null;
+          setDx(0);
+          if (Math.abs(moved) < SWIPE_DISTANCE) return;
+          updatePos((s) => ({ ...s, cart: toggleRefund(s.cart, line.productId) }));
+          toast(refund ? `Πώληση: ${line.name}` : `Επιστροφή: ${line.name}`, {
+            id: `refund-${line.productId}`,
+          });
+        },
+        onPointerCancel: () => {
+          dragFrom.current = null;
+          setDx(0);
+        },
+        style: { transform: dx ? `translateX(${dx}px)` : undefined, touchAction: "pan-y" },
+      };
+  const rowClass = cn(
+    "select-none",
+    dx === 0 && "transition-transform",
+    Math.abs(dx) >= SWIPE_DISTANCE && "bg-accent",
+    refund && "bg-destructive/10 text-destructive",
+  );
+  const title = (
+    <>
+      {refund && (
+        <span className="mr-2 rounded-md bg-destructive px-1.5 py-0.5 text-[11px] font-bold tracking-wider text-destructive-foreground">
+          ΕΠΙΣΤΡΟΦΗ
+        </span>
+      )}
+      {line.name}
+    </>
+  );
   const qty = (
     <div className="flex items-center justify-center gap-1.5">
       <button
@@ -697,35 +806,35 @@ function CartRow({ line, compact }: { line: CartLine; compact: boolean }) {
 
   if (compact) {
     return (
-      <li className="px-3 py-2">
+      <li className={cn("px-3 py-2", rowClass)} {...swipe}>
         <div className="flex items-start justify-between gap-2">
-          <p className="min-w-0 flex-1 pt-1.5 text-[15px] font-semibold leading-tight">
-            {line.name}
-          </p>
+          <p className="min-w-0 flex-1 pt-1.5 text-[15px] font-semibold leading-tight">{title}</p>
           {remove}
         </div>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {qty}
             <span className="text-sm tabular-nums text-muted-foreground">
-              × {formatMoney(line.price)}
+              × {formatMoney(price)}
             </span>
           </div>
-          <span className="text-lg font-bold tabular-nums">{formatMoney(lineTotal(line))}</span>
+          <span className="text-lg font-bold tabular-nums">{formatMoney(sum)}</span>
         </div>
       </li>
     );
   }
   return (
-    <li className="grid grid-cols-[1fr_6rem_10rem_7rem_3rem] items-center gap-2 px-4 py-2">
-      <p className="min-w-0 text-base font-semibold leading-tight">{line.name}</p>
-      <span className="text-right tabular-nums text-muted-foreground">
-        {formatMoney(line.price)}
-      </span>
+    <li
+      className={cn(
+        "grid grid-cols-[1fr_6rem_10rem_7rem_3rem] items-center gap-2 px-4 py-2",
+        rowClass,
+      )}
+      {...swipe}
+    >
+      <p className="min-w-0 text-base font-semibold leading-tight">{title}</p>
+      <span className="text-right tabular-nums text-muted-foreground">{formatMoney(price)}</span>
       {qty}
-      <span className="text-right text-lg font-bold tabular-nums">
-        {formatMoney(lineTotal(line))}
-      </span>
+      <span className="text-right text-lg font-bold tabular-nums">{formatMoney(sum)}</span>
       {remove}
     </li>
   );
@@ -806,72 +915,6 @@ function CashModal({
   );
 }
 
-function CreditModal({
-  total,
-  onClose,
-  onPick,
-}: {
-  total: number;
-  onClose: () => void;
-  onPick: (customerId: string) => void;
-}) {
-  const { customers } = usePos();
-  const [search, setSearch] = useState("");
-  const q = normalizeText(search);
-  const list = customers.filter((c) => normalizeText(c.name).includes(q));
-  const canCreate = search.trim() !== "" && !customers.some((c) => normalizeText(c.name) === q);
-
-  return (
-    <Modal title={`Πίστωση ${formatMoney(total)} — επιλογή πελάτη`} onClose={onClose}>
-      <input
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Αναζήτηση ή όνομα νέου πελάτη"
-        aria-label="Αναζήτηση πελάτη"
-        className={inputClass}
-      />
-      <ul className="mt-3 space-y-2">
-        {list.map((c) => (
-          <li key={c.id}>
-            <button
-              type="button"
-              onClick={() => onPick(c.id)}
-              className="flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border px-4 py-2 text-left hover:bg-accent"
-            >
-              <span className="font-semibold">{c.name}</span>
-              <span className="text-sm tabular-nums text-muted-foreground">
-                Οφείλει {formatMoney(c.balance)}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {list.length === 0 && !canCreate && (
-        <p className="py-6 text-center text-muted-foreground">
-          Δεν υπάρχουν πελάτες. Γράψτε ένα όνομα για να προσθέσετε.
-        </p>
-      )}
-      {canCreate && (
-        <Btn
-          variant="credit"
-          size="lg"
-          className="mt-3 w-full"
-          onClick={() => {
-            const id = newId();
-            updatePos((s) => ({
-              ...s,
-              customers: [...s.customers, { id, name: search.trim(), phone: "", balance: 0 }],
-            }));
-            onPick(id);
-          }}
-        >
-          <UserPlus className="size-5" /> Νέος πελάτης «{search.trim()}» και χρέωση
-        </Btn>
-      )}
-    </Modal>
-  );
-}
-
 /** Fills a bottom-row button: pick a product of the shop's list or make one without barcode. */
 function AddToButtonModal({
   groups,
@@ -886,20 +929,25 @@ function AddToButtonModal({
 }) {
   const { products } = usePos();
   const [groupId, setGroupId] = useState(initial);
-  const [search, setSearch] = useState("");
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const group = groups.find((g) => g.id === groupId);
-  const q = normalizeText(search);
+  /** What is typed as the name also looks up the shop's list, so a few letters are enough. */
+  const q = normalizeText(name);
   const found = useMemo(
     () =>
-      q.length < 2
+      q === ""
         ? []
         : products
             .filter(
               (p) =>
                 normalizeText(p.name).includes(q) ||
                 productBarcodes(p).some((code) => code.includes(q)),
+            )
+            .sort(
+              (a, b) =>
+                Number(normalizeText(b.name).startsWith(q)) -
+                Number(normalizeText(a.name).startsWith(q)),
             )
             .slice(0, 30),
     [products, q],
@@ -948,11 +996,17 @@ function AddToButtonModal({
         ))}
       </div>
 
-      <form onSubmit={create} className="mt-4 rounded-xl border border-border p-3">
-        <p className="mb-2 text-sm font-bold text-primary">Νέο προϊόν χωρίς barcode</p>
-        <div className="grid grid-cols-[1fr_7rem_auto] items-end gap-2">
-          <Field label="Όνομα">
-            <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
+      <form onSubmit={create} className="mt-4">
+        <div className="grid grid-cols-[1fr_6rem_auto] items-end gap-2">
+          <Field label="Όνομα ή barcode προϊόντος">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Γράψτε τα πρώτα γράμματα"
+              autoComplete="off"
+              autoFocus
+              className={inputClass}
+            />
           </Field>
           <Field label="Τιμή (€)">
             <input
@@ -963,21 +1017,20 @@ function AddToButtonModal({
               className={inputClass}
             />
           </Field>
-          <Btn type="submit" disabled={!group}>
-            <Plus className="size-5" /> Προσθήκη
+          <Btn type="submit" disabled={!group || !name.trim()}>
+            <Plus className="size-5" /> Νέο
           </Btn>
         </div>
       </form>
 
-      <div className="mt-4">
-        <Field label="Ή διαλέξτε προϊόν που υπάρχει ήδη">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Όνομα ή barcode"
-            className={inputClass}
-          />
-        </Field>
+      <div className="mt-3">
+        <p className="text-sm font-semibold text-muted-foreground">
+          {q === ""
+            ? "Γράψτε μερικά γράμματα και διαλέξτε το προϊόν από τις προτάσεις."
+            : found.length > 0
+              ? "Προτάσεις από τον κατάλογο — πατήστε το σωστό προϊόν:"
+              : "Δεν υπάρχει στον κατάλογο. Βάλτε τιμή και πατήστε «Νέο» για να το φτιάξετε."}
+        </p>
         <ul className="mt-2 space-y-1.5">
           {found.map((p) => {
             const inside = group?.productIds.includes(p.id) ?? false;
@@ -989,6 +1042,8 @@ function AddToButtonModal({
                   onClick={() => {
                     updatePos((s) => addToQuickGroup(s, groupId, p.id));
                     onPicked(groupId);
+                    toast.success(`Το «${p.name}» μπήκε στο ${group?.name ?? "κουμπί"}.`);
+                    setName("");
                   }}
                   className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-border px-3 py-1.5 text-left hover:bg-accent disabled:opacity-50"
                 >

@@ -18,6 +18,8 @@ import {
   stockValue,
   stockWarning,
   completeSale,
+  completeWaste,
+  toggleRefund,
   openReceipts,
   parkCart,
   recallParked,
@@ -350,5 +352,42 @@ describe("bottom-row buttons", () => {
     expect(made).toMatchObject({ name: "Ούζο ποτήρι", price: 2.5, barcode: "" });
     expect(next.quickGroups[5]?.productIds).toEqual([made?.id]);
     expect(next.products).toHaveLength(2);
+  });
+});
+
+describe("returns and shop consumption", () => {
+  const start: PosState = {
+    products: [{ ...cola, stock: 10 }],
+    categories: [],
+    customers: [],
+    cart: [{ productId: "p1", name: "Cola", price: 1.5, qty: 2 }],
+    parked: [],
+    receipts: [],
+    closures: [],
+    nextNumber: 1,
+    quickGroups: defaultQuickGroups(),
+  };
+  const meta = { id: "r1", now: "2026-11-27T08:00:00.000Z" };
+
+  it("a consumption receipt is worth zero, adds nothing to the till and takes the stock", () => {
+    const next = completeWaste(start, meta);
+    expect(next.receipts[0]).toMatchObject({ kind: "waste", total: 0 });
+    expect(next.products[0]?.stock).toBe(8);
+    expect(next.cart).toEqual([]);
+    expect(shiftSummary(next.receipts)).toMatchObject({ total: 0, cash: 0, count: 0, waste: 1 });
+  });
+
+  it("a returned line gives the money back and puts the product back in stock", () => {
+    const cart = toggleRefund(start.cart, "p1");
+    expect(cartTotal(cart)).toBe(-3);
+    const next = completeSale({ ...start, cart }, { payment: "cash" }, meta);
+    expect(next.products[0]?.stock).toBe(12);
+    expect(shiftSummary(next.receipts).cash).toBe(-3);
+    expect(cartTotal(toggleRefund(cart, "p1"))).toBe(3);
+  });
+
+  it("a card payment is counted in the day's total, apart from cash", () => {
+    const next = completeSale(start, { payment: "card" }, meta);
+    expect(shiftSummary(next.receipts)).toMatchObject({ card: 3, cash: 0, total: 3 });
   });
 });

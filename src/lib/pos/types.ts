@@ -44,6 +44,8 @@ export interface CartLine {
   name: string;
   price: number;
   qty: number;
+  /** The customer brings the product back: money is given back and stock goes up. */
+  refund?: boolean;
 }
 
 export interface ParkedReceipt {
@@ -63,6 +65,8 @@ export interface Receipt {
   customerName?: string;
   cashGiven?: number;
   change?: number;
+  /** Goods the shop used up itself: no money, but stock goes down. */
+  kind?: "waste";
   /** Set when the shift containing this receipt was closed. */
   closedAt?: string;
 }
@@ -75,6 +79,8 @@ export interface ShiftClosure {
   cash: number;
   card: number;
   credit: number;
+  /** Receipts for goods the shop used up; they are not counted in `count`. */
+  waste?: number;
 }
 
 /** A button on the bottom row of the sale screen and the products it opens. */
