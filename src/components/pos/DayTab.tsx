@@ -1,44 +1,33 @@
-import { Download } from "lucide-react";
-import { toast } from "sonner";
+import { ChevronRight, ReceiptText } from "lucide-react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   PAYMENT_LABEL,
-  closeShift,
+  formatDate,
   formatMoney,
   formatTime,
   openReceipts,
   lineText,
   receiptLabel,
-  receiptsToCsv,
+  receiptsOfZ,
   shiftSummary,
+  zReportList,
 } from "@/lib/pos/logic";
-import { stamp, updatePos, usePos } from "@/lib/pos/store";
+import { usePos } from "@/lib/pos/store";
 import { Btn } from "./ui";
+import { CloseShiftModal, ZReportModal } from "./ZReport";
 
 const PAY_DOT = { cash: "bg-pay-cash", card: "bg-pay-card", credit: "bg-pay-credit" } as const;
 
 export function DayTab() {
-  const { receipts, closures } = usePos();
+  const state = usePos();
+  const { receipts } = state;
   const open = openReceipts(receipts);
   const summary = shiftSummary(open);
-  const last = closures.at(-1);
-
-  const close = () => {
-    if (!window.confirm("Κλείσιμο βάρδιας; Θα κατέβει το αρχείο και το ταμείο θα μηδενίσει."))
-      return;
-    const date = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
-    const blob = new Blob([receiptsToCsv(open)], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `tameio-Z-${date}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    updatePos((s) => closeShift(s, stamp()));
-    toast.success("Η βάρδια έκλεισε και το αρχείο κατέβηκε.");
-  };
+  const archive = zReportList(state);
+  const [closing, setClosing] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null);
+  const viewed = archive.find((z) => z.id === viewId);
 
   return (
     <div className="space-y-3">
@@ -69,25 +58,9 @@ export function DayTab() {
         ))}
       </div>
 
-      <Btn
-        variant="highlight"
-        size="lg"
-        className="w-full"
-        disabled={open.length === 0}
-        onClick={close}
-      >
-        <Download className="size-5" /> Κλείσιμο Βάρδιας / Εξαγωγή σε Excel (CSV)
+      <Btn variant="highlight" size="lg" className="w-full" onClick={() => setClosing(true)}>
+        <ReceiptText className="size-5" /> Κλείσιμο Βάρδιας (Δελτίο Ζ)
       </Btn>
-      {last && (
-        <p className="text-center text-sm text-muted-foreground">
-          Τελευταίο κλείσιμο:{" "}
-          {new Date(last.closedAt).toLocaleString("el-GR", {
-            dateStyle: "short",
-            timeStyle: "short",
-          })}{" "}
-          · {formatMoney(last.total)} σε {last.count} αποδείξεις
-        </p>
-      )}
 
       <h2 className="pt-2 text-lg font-bold">Αποδείξεις βάρδιας</h2>
       <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
@@ -116,6 +89,50 @@ export function DayTab() {
           </li>
         )}
       </ul>
+
+      <h2 className="pt-2 text-lg font-bold">Ιστορικό Δελτίων Ζ</h2>
+      <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+        {[...archive].reverse().map((z) => (
+          <li key={z.id}>
+            <button
+              type="button"
+              onClick={() => setViewId(z.id)}
+              className="flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-accent"
+            >
+              <span className="w-14 shrink-0 font-bold tabular-nums text-muted-foreground">
+                Ζ #{z.number}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">
+                  {formatDate(z.closedAt)} · {formatTime(z.closedAt)}
+                </span>
+                <span className="block text-sm text-muted-foreground">
+                  {z.count} αποδείξεις · Μετρητά {formatMoney(z.cash)} · Κάρτα {formatMoney(z.card)}
+                </span>
+              </span>
+              <span className="shrink-0 text-lg font-bold tabular-nums">
+                {formatMoney(z.total)}
+              </span>
+              <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        ))}
+        {archive.length === 0 && (
+          <li className="p-8 text-center text-muted-foreground">
+            Δεν έχει κλείσει ακόμη καμία βάρδια.
+          </li>
+        )}
+      </ul>
+
+      {closing && <CloseShiftModal onClose={() => setClosing(false)} />}
+      {viewed && (
+        <ZReportModal
+          title={`Δελτίο Ζ #${viewed.number}`}
+          report={viewed}
+          receipts={receiptsOfZ(receipts, viewed)}
+          onClose={() => setViewId(null)}
+        />
+      )}
     </div>
   );
 }

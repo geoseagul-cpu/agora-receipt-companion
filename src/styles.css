@@ -30,6 +30,8 @@
  */
 
 @theme inline {
+  --color-paper: var(--paper);
+  --color-paper-ink: var(--paper-ink);
   --font-sans: "Commissioner", ui-sans-serif, system-ui, sans-serif;
   --color-panel: var(--panel);
   --color-panel-foreground: var(--panel-foreground);
@@ -98,6 +100,8 @@
 }
 
 :root {
+  --paper: oklch(1 0 0);
+  --paper-ink: oklch(0.2 0 0);
   --radius: 0.875rem;
   --background: oklch(0.955 0.012 235);
   --foreground: oklch(0.3 0.09 258);
@@ -202,5 +206,29 @@
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+  }
+}
+
+/* The Z slip is copied to the end of <body>; on paper it is the only thing left. */
+.print-slip {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: 80mm 220mm;
+    margin: 0;
+  }
+
+  body:has(> .print-slip) {
+    background: white;
+  }
+
+  body:has(> .print-slip) > *:not(.print-slip) {
+    display: none !important;
+  }
+
+  .print-slip {
+    display: block;
   }
 }

@@ -10,6 +10,7 @@ import {
   Plus,
   ScanBarcode,
   Settings,
+  Wallet,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -49,8 +50,10 @@ import { getPos, newId, stamp, updatePos, usePos } from "@/lib/pos/store";
 import type { CartLine, Product, QuickGroup } from "@/lib/pos/types";
 import { parsePrice } from "@/lib/pos/import";
 import { Btn, Field, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
+import { TillModal } from "./TillModal";
+import { CloseShiftModal } from "./ZReport";
 
-type ModalKind = null | "cash" | "parked" | "button";
+type ModalKind = null | "cash" | "parked" | "button" | "till" | "z";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
@@ -327,6 +330,14 @@ export function SaleScreen() {
         </div>
         <div className="ml-auto flex items-center gap-3">
           <Clock />
+          <button
+            type="button"
+            onClick={() => setModal("till")}
+            className="inline-flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-4 font-bold text-primary shadow-soft hover:bg-accent"
+          >
+            <Wallet className="size-5" />
+            Ταμείο
+          </button>
           <Link
             to="/admin"
             aria-label="Διαχείριση"
@@ -649,6 +660,10 @@ export function SaleScreen() {
         </aside>
       </div>
 
+      {modal === "till" && (
+        <TillModal onClose={() => setModal(null)} onCloseShift={() => setModal("z")} />
+      )}
+      {modal === "z" && <CloseShiftModal onClose={() => setModal(null)} />}
       {modal === "cash" && (
         <CashModal
           total={total}

@@ -13,6 +13,11 @@ import {
   cartTotal,
   checkPin,
   closeShift,
+  addMovement,
+  draftZReport,
+  hasOpenShift,
+  receiptsOfZ,
+  zReportToCsv,
   findByBarcode,
   installCatalog,
   stockValue,
@@ -54,6 +59,9 @@ const base = (): PosState => ({
   parked: [],
   receipts: [],
   closures: [],
+  zReports: [],
+  movements: [],
+  parties: [],
   nextNumber: 1,
   quickGroups: defaultQuickGroups(),
 });
@@ -128,6 +136,8 @@ describe("ταμείο", () => {
     s = sell(s, [cola, cola], "credit", "r3");
     expect(shiftSummary(openReceipts(s.receipts))).toEqual({
       count: 3,
+      waste: 0,
+      wasteValue: 0,
       cash: 1.5,
       card: 2.2,
       credit: 3,
@@ -135,7 +145,51 @@ describe("ταμείο", () => {
     });
     const closed = closeShift(s, { id: "z1", now: "2026-11-26T20:00:00.000Z" });
     expect(openReceipts(closed.receipts)).toHaveLength(0);
-    expect(closed.closures[0]?.total).toBe(6.7);
+    expect(closed.zReports[0]).toMatchObject({ number: 1, shift: 1, total: 6.7, card: 2.2 });
+  });
+
+  it("cash movements change the drawer but not the turnover, and the Z report keeps them", () => {
+    let s = sell(base(), [cola, cola], "cash", "r1");
+    s = sell(s, [coffee], "card", "r2");
+    const at = (id: string) => ({ id, now: "2026-11-28T09:00:00.000Z" });
+    s = addMovement(s, { kind: "payment", amount: 1, party: "Καρέλιας" }, at("m1"));
+    s = addMovement(s, { kind: "collection", amount: 10, party: "Νίκος" }, at("m2"));
+    s = addMovement(s, { kind: "withdrawal", amount: 4 }, at("m3"));
+    s = addMovement(s, { kind: "deposit", amount: 20 }, at("m4"));
+    expect(s.parties).toEqual(["Καρέλιας", "Νίκος"]);
+    const z = draftZReport(s, at("z1"));
+    expect(z).toMatchObject({
+      number: 1,
+      total: 5.2,
+      cash: 3,
+      card: 2.2,
+      payments: 1,
+      collections: 10,
+      withdrawals: 4,
+      deposits: 20,
+      expectedCash: 28,
+    });
+
+    const closed = closeShift(s, at("z1"));
+    expect(closed.zReports).toEqual([z]);
+    expect(hasOpenShift(closed)).toBe(false);
+    expect(draftZReport(closed, at("z2"))).toMatchObject({
+      number: 2,
+      shift: 2,
+      total: 0,
+      payments: 0,
+      expectedCash: 0,
+    });
+    expect(closeShift(closed, at("z2"))).toBe(closed);
+    expect(zReportToCsv(z, receiptsOfZ(closed.receipts, z)).startsWith("\uFEFFΔΕΛΤΙΟ Ζ;")).toBe(
+      true,
+    );
+  });
+
+  it("refuses a movement without an amount, and a payment without a name", () => {
+    const at = { id: "m", now: "" };
+    expect(() => addMovement(base(), { kind: "deposit", amount: 0 }, at)).toThrow();
+    expect(() => addMovement(base(), { kind: "payment", amount: 5, party: " " }, at)).toThrow();
   });
 
   it("imports new products and updates existing ones by barcode instead of duplicating", () => {
@@ -314,6 +368,9 @@ describe("bottom-row buttons", () => {
     parked: [],
     receipts: [],
     closures: [],
+    zReports: [],
+    movements: [],
+    parties: [],
     nextNumber: 1,
     quickGroups: defaultQuickGroups(),
   };
@@ -364,6 +421,9 @@ describe("returns and shop consumption", () => {
     parked: [],
     receipts: [],
     closures: [],
+    zReports: [],
+    movements: [],
+    parties: [],
     nextNumber: 1,
     quickGroups: defaultQuickGroups(),
   };
@@ -374,7 +434,13 @@ describe("returns and shop consumption", () => {
     expect(next.receipts[0]).toMatchObject({ kind: "waste", total: 0 });
     expect(next.products[0]?.stock).toBe(8);
     expect(next.cart).toEqual([]);
-    expect(shiftSummary(next.receipts)).toMatchObject({ total: 0, cash: 0, count: 0, waste: 1 });
+    expect(shiftSummary(next.receipts)).toMatchObject({
+      total: 0,
+      cash: 0,
+      count: 0,
+      waste: 1,
+      wasteValue: 3,
+    });
   });
 
   it("a returned line gives the money back and puts the product back in stock", () => {

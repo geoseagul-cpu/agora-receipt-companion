@@ -1,14 +1,16 @@
 import {
   TILE_COLORS,
   type CartLine,
+  type CashMovement,
   type Catalog,
+  type MovementKind,
   type ImportedProduct,
   type PaymentMethod,
   type PosState,
   type Product,
   type QuickGroup,
   type Receipt,
-  type ShiftClosure,
+  type ZReport,
 } from "./types";
 
 export const ADMIN_PIN = "1234";
@@ -201,6 +203,7 @@ export function completeWaste(state: PosState, meta: { id: string; now: string }
     total: 0,
     payment: "cash",
     kind: "waste",
+    value: round2(state.cart.reduce((sum, l) => sum + l.price * l.qty, 0)),
   };
   return {
     ...state,
@@ -256,10 +259,12 @@ export function shiftSummary(receipts: Receipt[]) {
   const cash = sum("cash");
   const card = sum("card");
   const credit = sum("credit");
-  const waste = receipts.filter((r) => r.kind === "waste").length;
+  const wasted = receipts.filter((r) => r.kind === "waste");
+  const waste = wasted.length;
   return {
     count: receipts.length - waste,
     waste,
+    wasteValue: round2(wasted.reduce((s, r) => s + (r.value ?? 0), 0)),
     cash,
     card,
     credit,
@@ -267,47 +272,176 @@ export function shiftSummary(receipts: Receipt[]) {
   };
 }
 
-export function closeShift(state: PosState, meta: { id: string; now: string }): PosState {
-  const open = openReceipts(state.receipts);
-  if (open.length === 0) return state;
-  const closure: ShiftClosure = { id: meta.id, closedAt: meta.now, ...shiftSummary(open) };
+export const MOVEMENT_LABEL: Record<MovementKind, string> = {
+  payment: "Πληρωμή",
+  collection: "Είσπραξη",
+  withdrawal: "Ανάληψη",
+  deposit: "Κατάθεση",
+};
+
+/** Payments and collections name who the money went to or came from. */
+export const movementNeedsParty = (kind: MovementKind) =>
+  kind === "payment" || kind === "collection";
+
+export const openMovements = (movements: CashMovement[]) => movements.filter((m) => !m.closedAt);
+
+export function movementTotals(movements: CashMovement[]) {
+  const sum = (kind: MovementKind) =>
+    round2(movements.filter((m) => m.kind === kind).reduce((s, m) => s + m.amount, 0));
   return {
-    ...state,
-    receipts: state.receipts.map((r) => (r.closedAt ? r : { ...r, closedAt: meta.now })),
-    closures: [...state.closures, closure],
+    payments: sum("payment"),
+    collections: sum("collection"),
+    withdrawals: sum("withdrawal"),
+    deposits: sum("deposit"),
   };
 }
+
+/** Collections and deposits put cash in the drawer; payments and withdrawals take it out. */
+export const expectedDrawer = (
+  cashSales: number,
+  t: { payments: number; collections: number; withdrawals: number; deposits: number },
+) => round2(cashSales + t.collections + t.deposits - t.payments - t.withdrawals);
+
+/** An amount typed in a form field, with comma or dot: "12,5", "12.50". */
+export function parseAmountText(text: string): number | null {
+  const s = text.trim().replace(",", ".");
+  return /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : null;
+}
+
+export function addMovement(
+  state: PosState,
+  input: { kind: MovementKind; amount: number; party?: string; note?: string },
+  meta: { id: string; now: string },
+): PosState {
+  if (!(input.amount > 0)) throw new Error("Γράψτε το ποσό.");
+  const party = movementNeedsParty(input.kind) ? (input.party ?? "").trim() : "";
+  if (movementNeedsParty(input.kind) && !party) throw new Error("Γράψτε τον συναλλασσόμενο.");
+  const note = (input.note ?? "").trim();
+  const movement: CashMovement = {
+    id: meta.id,
+    createdAt: meta.now,
+    kind: input.kind,
+    amount: round2(input.amount),
+    ...(party ? { party } : {}),
+    ...(note ? { note } : {}),
+  };
+  const known = state.parties.some((p) => normalizeText(p) === normalizeText(party));
+  return {
+    ...state,
+    movements: [...state.movements, movement],
+    parties: party && !known ? [...state.parties, party] : state.parties,
+  };
+}
+
+/** Every closed shift, oldest first; shifts closed before Z reports existed come first. */
+export function zReportList(state: PosState): ZReport[] {
+  const old = state.closures.map((c, i) => ({
+    id: c.id,
+    number: i + 1,
+    shift: i + 1,
+    closedAt: c.closedAt,
+    count: c.count,
+    total: c.total,
+    cash: c.cash,
+    card: c.card,
+    credit: c.credit,
+    waste: c.waste ?? 0,
+    wasteValue: 0,
+    payments: 0,
+    collections: 0,
+    withdrawals: 0,
+    deposits: 0,
+    expectedCash: c.cash,
+  }));
+  return [...old, ...state.zReports];
+}
+
+/** The Z report the running shift would give if it were closed now. */
+export function draftZReport(state: PosState, meta: { id: string; now: string }): ZReport {
+  const summary = shiftSummary(openReceipts(state.receipts));
+  const moves = movementTotals(openMovements(state.movements));
+  const number = state.closures.length + state.zReports.length + 1;
+  return {
+    id: meta.id,
+    number,
+    shift: number,
+    closedAt: meta.now,
+    ...summary,
+    ...moves,
+    expectedCash: expectedDrawer(summary.cash, moves),
+  };
+}
+
+export const hasOpenShift = (state: PosState) =>
+  openReceipts(state.receipts).length > 0 || openMovements(state.movements).length > 0;
+
+/** Files the Z report and starts the next shift from zero. */
+export function closeShift(state: PosState, meta: { id: string; now: string }): PosState {
+  if (!hasOpenShift(state)) return state;
+  const close = <T extends { closedAt?: string }>(x: T): T =>
+    x.closedAt ? x : { ...x, closedAt: meta.now };
+  return {
+    ...state,
+    receipts: state.receipts.map(close),
+    movements: state.movements.map(close),
+    zReports: [...state.zReports, draftZReport(state, meta)],
+  };
+}
+
+export const receiptsOfZ = (receipts: Receipt[], report: ZReport) =>
+  receipts.filter((r) => r.closedAt === report.closedAt);
+
+export const formatDate = (iso: string) => new Date(iso).toLocaleDateString("el-GR");
 
 const csvCell = (v: string | number) => {
   const s = typeof v === "number" ? moneyFormat.format(v).replace(/\./g, "") : v;
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** Semicolon-separated with decimal commas, which is what Greek Excel opens cleanly. */
-export function receiptsToCsv(receipts: Receipt[]): string {
+/**
+ * The Z report for the accountant, then the receipts it covers. Semicolon-separated
+ * with decimal commas and a BOM, which is what Greek Excel opens cleanly.
+ */
+export function zReportToCsv(report: ZReport, receipts: Receipt[]): string {
   const rows: (string | number)[][] = [
-    ["Αρ. απόδειξης", "Ημερομηνία", "Ώρα", "Τρόπος πληρωμής", "Πελάτης", "Είδη", "Σύνολο"],
-  ];
-  for (const r of receipts) {
-    const d = new Date(r.createdAt);
-    rows.push([
-      String(r.number),
-      d.toLocaleDateString("el-GR"),
-      formatTime(r.createdAt),
-      receiptLabel(r),
-      r.customerName ?? "",
-      r.lines.map(lineText).join(", "),
-      r.total,
-    ]);
-  }
-  const s = shiftSummary(receipts);
-  rows.push(
+    ["ΔΕΛΤΙΟ Ζ", SHOP_NAME],
+    ["Αριθμός Ζ", String(report.number)],
+    ["Βάρδια", String(report.shift)],
+    ["Ημερομηνία", formatDate(report.closedAt)],
+    ["Ώρα", formatTime(report.closedAt)],
     [],
-    ["", "", "", "Μετρητά", "", "", s.cash],
-    ["", "", "", "Κάρτα", "", "", s.card],
-    ["", "", "", "Πίστωση", "", "", s.credit],
-    ["", "", "", "ΣΥΝΟΛΟ", "", `${s.count} αποδείξεις`, s.total],
-  );
+    ["Τζίρος", report.total],
+    ["Αποδείξεις", String(report.count)],
+    ["Μετρητά", report.cash],
+    ["Κάρτα (POS)", report.card],
+    ...(report.credit !== 0 ? [["Πίστωση", report.credit]] : []),
+    [],
+    ["Πληρωμές", report.payments],
+    ["Εισπράξεις", report.collections],
+    ["Αναλήψεις", report.withdrawals],
+    ["Καταθέσεις", report.deposits],
+    ["Αναμενόμενο υπόλοιπο συρταριού", report.expectedCash],
+    [],
+    ["Αποδείξεις καταστροφής", String(report.waste)],
+    ["Αξία καταστροφής", report.wasteValue],
+  ];
+  if (receipts.length > 0) {
+    rows.push(
+      [],
+      ["Αρ. απόδειξης", "Ημερομηνία", "Ώρα", "Τρόπος πληρωμής", "Πελάτης", "Είδη", "Σύνολο"],
+    );
+    for (const r of receipts) {
+      rows.push([
+        String(r.number),
+        formatDate(r.createdAt),
+        formatTime(r.createdAt),
+        receiptLabel(r),
+        r.customerName ?? "",
+        r.lines.map(lineText).join(", "),
+        r.total,
+      ]);
+    }
+  }
   return "\uFEFF" + rows.map((row) => row.map(csvCell).join(";")).join("\r\n");
 }
 

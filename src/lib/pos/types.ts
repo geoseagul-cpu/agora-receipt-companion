@@ -67,6 +67,8 @@ export interface Receipt {
   change?: number;
   /** Goods the shop used up itself: no money, but stock goes down. */
   kind?: "waste";
+  /** What the used-up goods would have sold for; kept only on such receipts. */
+  value?: number;
   /** Set when the shift containing this receipt was closed. */
   closedAt?: string;
 }
@@ -81,6 +83,42 @@ export interface ShiftClosure {
   credit: number;
   /** Receipts for goods the shop used up; they are not counted in `count`. */
   waste?: number;
+}
+
+export type MovementKind = "payment" | "collection" | "withdrawal" | "deposit";
+
+/** Cash put into or taken out of the drawer outside of sales. */
+export interface CashMovement {
+  id: string;
+  createdAt: string;
+  kind: MovementKind;
+  amount: number;
+  /** Supplier or other person, for payments and collections. */
+  party?: string;
+  note?: string;
+  /** Set when the shift containing this movement was closed. */
+  closedAt?: string;
+}
+
+/** The figures of a closed shift, kept as they were at closing time. */
+export interface ZReport {
+  id: string;
+  number: number;
+  shift: number;
+  closedAt: string;
+  count: number;
+  total: number;
+  cash: number;
+  card: number;
+  credit: number;
+  waste: number;
+  wasteValue: number;
+  payments: number;
+  collections: number;
+  withdrawals: number;
+  deposits: number;
+  /** Cash sales plus money put in, minus money taken out. */
+  expectedCash: number;
 }
 
 /** A button on the bottom row of the sale screen and the products it opens. */
@@ -98,7 +136,12 @@ export interface PosState {
   cart: CartLine[];
   parked: ParkedReceipt[];
   receipts: Receipt[];
+  /** Shifts closed before Z reports existed; shown in the archive with the rest. */
   closures: ShiftClosure[];
+  zReports: ZReport[];
+  movements: CashMovement[];
+  /** Names typed as supplier or payer, offered again next time. */
+  parties: string[];
   nextNumber: number;
   quickGroups: QuickGroup[];
   /** Version of the built-in product list already added to this device. */

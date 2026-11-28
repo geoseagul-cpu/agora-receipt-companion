@@ -12,6 +12,9 @@ const EMPTY: PosState = {
   parked: [],
   receipts: [],
   closures: [],
+  zReports: [],
+  movements: [],
+  parties: [],
   nextNumber: 1,
   quickGroups: defaultQuickGroups(),
 };
