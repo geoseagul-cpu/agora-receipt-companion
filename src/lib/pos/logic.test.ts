@@ -30,6 +30,11 @@ import {
   recallParked,
   settleCustomer,
   shiftSummary,
+  countStock,
+  partyOptions,
+  receiveDelivery,
+  searchProducts,
+  suggestParties,
 } from "./logic";
 import { guessMapping, parsePrice, previewImport } from "./import";
 import type { PosState, Product } from "./types";
@@ -62,6 +67,8 @@ const base = (): PosState => ({
   zReports: [],
   movements: [],
   parties: [],
+  deliveries: [],
+  stockTakes: [],
   nextNumber: 1,
   quickGroups: defaultQuickGroups(),
 });
@@ -371,6 +378,8 @@ describe("bottom-row buttons", () => {
     zReports: [],
     movements: [],
     parties: [],
+    deliveries: [],
+    stockTakes: [],
     nextNumber: 1,
     quickGroups: defaultQuickGroups(),
   };
@@ -424,6 +433,8 @@ describe("returns and shop consumption", () => {
     zReports: [],
     movements: [],
     parties: [],
+    deliveries: [],
+    stockTakes: [],
     nextNumber: 1,
     quickGroups: defaultQuickGroups(),
   };
@@ -455,5 +466,82 @@ describe("returns and shop consumption", () => {
   it("a card payment is counted in the day's total, apart from cash", () => {
     const next = completeSale(start, { payment: "card" }, meta);
     expect(shiftSummary(next.receipts)).toMatchObject({ card: 3, cash: 0, total: 3 });
+  });
+});
+
+describe("quick delivery and stock take", () => {
+  const at = (id: string) => ({ id, now: "2026-11-29T07:00:00.000Z" });
+
+  it("money paid to the supplier for a delivery leaves the drawer as a payment", () => {
+    let s = sell(base(), [cola, cola], "cash", "r1");
+    s = receiveDelivery(
+      s,
+      { supplier: "Καρέλιας", docNumber: "Τ-15", note: "τσιγάρα", paid: 2 },
+      at("d1"),
+    );
+    expect(s.deliveries).toEqual([
+      {
+        id: "d1",
+        createdAt: "2026-11-29T07:00:00.000Z",
+        supplier: "Καρέλιας",
+        docNumber: "Τ-15",
+        note: "τσιγάρα",
+        paid: 2,
+      },
+    ]);
+    const z = draftZReport(s, at("z1"));
+    expect(z).toMatchObject({ total: 3, payments: 2, expectedCash: 1 });
+    expect(s.parties).toEqual(["Καρέλιας"]);
+  });
+
+  it("a delivery with nothing paid is noted without touching the drawer or the stock", () => {
+    const start = { ...base(), products: [{ ...cola, stock: 4 }] };
+    const s = receiveDelivery(start, { supplier: "Καρέλιας" }, at("d1"));
+    expect(s.deliveries).toHaveLength(1);
+    expect(s.movements).toEqual([]);
+    expect(s.products[0]?.stock).toBe(4);
+  });
+
+  it("a delivery needs a supplier", () => {
+    expect(() => receiveDelivery(base(), { supplier: "  ", paid: 5 }, at("d1"))).toThrow();
+  });
+
+  it("the supplier list holds the regular suppliers and the names typed, once each", () => {
+    const s = receiveDelivery(base(), { supplier: "ανθυμιαδης ηλιας" }, at("d1"));
+    const options = partyOptions(receiveDelivery(s, { supplier: "Καρέλιας" }, at("d2")));
+    expect(options).toContain("ΑΝΘΥΜΙΑΔΗΣ ΗΛΙΑΣ");
+    expect(options.filter((o) => o.toLowerCase().startsWith("ανθ"))).toHaveLength(0);
+    expect(options.at(-1)).toBe("Καρέλιας");
+    expect(suggestParties(options, "θεοδ")).toEqual(["ΘΕΟΔΟΣΙΑΔΗΣ ΚΥΡ. ΘΕΟΔΩΡΟΣ"]);
+    expect(suggestParties(options, "")).toEqual(options);
+  });
+
+  it("a stock take replaces the stock with what was counted and keeps the difference", () => {
+    const start = { ...base(), products: [{ ...cola, stock: 8 }, coffee] };
+    let s = countStock(start, { sessionId: "t1", productId: "p1", counted: 5 }, "T1");
+    s = countStock(s, { sessionId: "t1", productId: "p2", counted: 0 }, "T2");
+    s = countStock(s, { sessionId: "t1", productId: "p1", counted: 6 }, "T3");
+    expect(s.products.map((p) => p.stock)).toEqual([6, 0]);
+    expect(s.stockTakes).toEqual([
+      {
+        id: "t1",
+        startedAt: "T1",
+        finishedAt: "T3",
+        lines: [
+          { productId: "p2", name: "Καφές", before: 0, after: 0 },
+          { productId: "p1", name: "Cola", before: 8, after: 6 },
+        ],
+      },
+    ]);
+    expect(() => countStock(s, { sessionId: "t1", productId: "p1", counted: -1 }, "T4")).toThrow();
+  });
+
+  it("finding a product looks at the name or at the barcode, as chosen", () => {
+    const products = [cola, coffee, { ...cola, id: "p3", name: "Coca Cola Zero", barcode: "2111" }];
+    expect(searchProducts(products, "καφε", "name").map((p) => p.id)).toEqual(["p2"]);
+    expect(searchProducts(products, "cola", "name").map((p) => p.id)).toEqual(["p1", "p3"]);
+    expect(searchProducts(products, "11", "barcode").map((p) => p.id)).toEqual(["p1", "p3"]);
+    expect(searchProducts(products, "cola", "barcode")).toEqual([]);
+    expect(searchProducts(products, "", "name")).toEqual([]);
   });
 });

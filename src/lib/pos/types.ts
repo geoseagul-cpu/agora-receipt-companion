@@ -121,6 +121,33 @@ export interface ZReport {
   expectedCash: number;
 }
 
+/** Goods that arrived from a supplier, noted at the till with what was paid for them. */
+export interface Delivery {
+  id: string;
+  createdAt: string;
+  supplier: string;
+  docNumber?: string;
+  note?: string;
+  /** Cash handed to the supplier from the drawer for this delivery; zero when nothing was paid. */
+  paid: number;
+}
+
+export interface StockTakeLine {
+  productId: string;
+  name: string;
+  /** Stock the app had before the count, and what was counted on the shelf. */
+  before: number;
+  after: number;
+}
+
+/** One round of counting the shelves; every counted product replaces its stock. */
+export interface StockTake {
+  id: string;
+  startedAt: string;
+  finishedAt: string;
+  lines: StockTakeLine[];
+}
+
 /** A button on the bottom row of the sale screen and the products it opens. */
 export interface QuickGroup {
   id: string;
@@ -142,6 +169,8 @@ export interface PosState {
   movements: CashMovement[];
   /** Names typed as supplier or payer, offered again next time. */
   parties: string[];
+  deliveries: Delivery[];
+  stockTakes: StockTake[];
   nextNumber: number;
   quickGroups: QuickGroup[];
   /** Version of the built-in product list already added to this device. */

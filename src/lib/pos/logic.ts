@@ -2,6 +2,9 @@ import {
   TILE_COLORS,
   type CartLine,
   type CashMovement,
+  type Delivery,
+  type StockTake,
+  type StockTakeLine,
   type Catalog,
   type MovementKind,
   type ImportedProduct,
@@ -325,13 +328,18 @@ export function addMovement(
     ...(party ? { party } : {}),
     ...(note ? { note } : {}),
   };
-  const known = state.parties.some((p) => normalizeText(p) === normalizeText(party));
   return {
     ...state,
     movements: [...state.movements, movement],
-    parties: party && !known ? [...state.parties, party] : state.parties,
+    parties: rememberParty(state.parties, party),
   };
 }
+
+/** A name typed once is offered again; the same name in other letter case is not added twice. */
+const rememberParty = (parties: string[], party: string) =>
+  !party || parties.some((p) => normalizeText(p) === normalizeText(party))
+    ? parties
+    : [...parties, party];
 
 /** Every closed shift, oldest first; shifts closed before Z reports existed come first. */
 export function zReportList(state: PosState): ZReport[] {
@@ -639,4 +647,125 @@ export function createQuickProduct(
     groupId,
     product.id,
   );
+}
+
+/** The owner's regular suppliers, offered on every device before any name has been typed. */
+export const KNOWN_SUPPLIERS = [
+  "ΑΝΘΥΜΙΑΔΗΣ ΗΛΙΑΣ",
+  "ΘΕΟΔΟΣΙΑΔΗΣ ΚΥΡ. ΘΕΟΔΩΡΟΣ",
+  "ΜΑΡΙΑ ΚΑΙ ΔΗΜΗΤΡΑ ΣΟΛΑΚΙΔΟΥ ΟΕ",
+] as const;
+
+/** Every supplier or payer name to choose from: the regular ones, then those typed on this device. */
+export const partyOptions = (state: PosState): string[] =>
+  state.parties.reduce(rememberParty, [...KNOWN_SUPPLIERS] as string[]);
+
+/** Names containing what was typed, those starting with it first; all of them when nothing is typed. */
+export function suggestParties(options: string[], text: string): string[] {
+  const q = normalizeText(text);
+  if (!q) return options;
+  const starts = (name: string) => Number(normalizeText(name).startsWith(q));
+  return options
+    .filter((name) => normalizeText(name).includes(q))
+    .sort((a, b) => starts(b) - starts(a));
+}
+
+export type FindMode = "name" | "barcode";
+
+/** Products to suggest while typing: by part of the name, or by the digits of any of their barcodes. */
+export function searchProducts(
+  products: Product[],
+  text: string,
+  mode: FindMode,
+  limit = 30,
+): Product[] {
+  const q = mode === "name" ? normalizeText(text) : text.trim();
+  if (!q) return [];
+  const key = (p: Product) => (mode === "name" ? [normalizeText(p.name)] : productBarcodes(p));
+  const starts = (p: Product) => Number(key(p).some((k) => k.startsWith(q)));
+  return products
+    .filter((p) => key(p).some((k) => k.includes(q)))
+    .sort((a, b) => starts(b) - starts(a))
+    .slice(0, limit);
+}
+
+/**
+ * Notes a delivery from a supplier. Money paid for it leaves the drawer as a payment of
+ * the running shift; the stock is not touched here.
+ */
+export function receiveDelivery(
+  state: PosState,
+  input: { supplier: string; docNumber?: string; note?: string; paid?: number },
+  meta: { id: string; now: string },
+): PosState {
+  const supplier = input.supplier.trim();
+  if (!supplier) throw new Error("Διαλέξτε προμηθευτή.");
+  const paid = round2(input.paid ?? 0);
+  if (!(paid >= 0)) throw new Error("Το ποσό πληρωμής δεν είναι έγκυρο.");
+  const docNumber = (input.docNumber ?? "").trim();
+  const note = (input.note ?? "").trim();
+  const delivery: Delivery = {
+    id: meta.id,
+    createdAt: meta.now,
+    supplier,
+    paid,
+    ...(docNumber ? { docNumber } : {}),
+    ...(note ? { note } : {}),
+  };
+  const reason = ["Παραλαβή", docNumber && `παρ. ${docNumber}`, note].filter(Boolean).join(" · ");
+  const next =
+    paid > 0
+      ? addMovement(
+          state,
+          { kind: "payment", amount: paid, party: supplier, note: reason },
+          { id: `${meta.id}-pay`, now: meta.now },
+        )
+      : { ...state, parties: rememberParty(state.parties, supplier) };
+  return { ...next, deliveries: [...state.deliveries, delivery] };
+}
+
+/** Pieces counted on the shelf: a whole number, zero included. */
+export function parseCount(text: string): number | null {
+  const s = text.trim();
+  return /^\d{1,5}$/.test(s) ? Number(s) : null;
+}
+
+/**
+ * Stock take: what was counted becomes the product's stock, and the change is kept
+ * under the counting round it belongs to.
+ */
+export function countStock(
+  state: PosState,
+  input: { sessionId: string; productId: string; counted: number },
+  now: string,
+): PosState {
+  const product = state.products.find((p) => p.id === input.productId);
+  if (!product) throw new Error("Το προϊόν δεν υπάρχει.");
+  if (!Number.isInteger(input.counted) || input.counted < 0) {
+    throw new Error("Γράψτε πόσα τεμάχια μετρήσατε.");
+  }
+  const take = state.stockTakes.find((t) => t.id === input.sessionId) ?? {
+    id: input.sessionId,
+    startedAt: now,
+    finishedAt: now,
+    lines: [],
+  };
+  // Counted again in the same round: the stock from before the round started is kept.
+  const earlier = take.lines.find((l) => l.productId === product.id);
+  const line: StockTakeLine = {
+    productId: product.id,
+    name: product.name,
+    before: earlier?.before ?? stockOf(product),
+    after: input.counted,
+  };
+  const updated: StockTake = {
+    ...take,
+    finishedAt: now,
+    lines: [...take.lines.filter((l) => l.productId !== product.id), line],
+  };
+  return {
+    ...state,
+    products: state.products.map((p) => (p.id === product.id ? { ...p, stock: input.counted } : p)),
+    stockTakes: [...state.stockTakes.filter((t) => t.id !== take.id), updated],
+  };
 }

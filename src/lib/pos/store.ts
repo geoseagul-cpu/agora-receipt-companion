@@ -15,6 +15,8 @@ const EMPTY: PosState = {
   zReports: [],
   movements: [],
   parties: [],
+  deliveries: [],
+  stockTakes: [],
   nextNumber: 1,
   quickGroups: defaultQuickGroups(),
 };

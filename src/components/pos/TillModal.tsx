@@ -11,10 +11,12 @@ import {
   movementNeedsParty,
   openMovements,
   parseAmountText,
+  partyOptions,
   round2,
 } from "@/lib/pos/logic";
 import { stamp, updatePos, usePos } from "@/lib/pos/store";
 import type { MovementKind } from "@/lib/pos/types";
+import { PartyInput } from "./QuickTools";
 import { Btn, Field, Modal, inputClass } from "./ui";
 
 const KINDS: MovementKind[] = ["payment", "collection", "withdrawal", "deposit"];
@@ -120,22 +122,14 @@ function MovementsView({ onBack, onClose }: { onBack: () => void; onClose: () =>
 
       <div className="mt-4 space-y-3">
         {withParty ? (
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-            <Field label="Συναλλασσόμενος">
-              <input
-                value={party}
-                onChange={(e) => setParty(e.target.value)}
-                list="till-parties"
-                placeholder="Γράψτε ή διαλέξτε προμηθευτή"
-                autoComplete="off"
-                className={inputClass}
-              />
-              <datalist id="till-parties">
-                {state.parties.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
-            </Field>
+          <div className="grid gap-3 items-start sm:grid-cols-[minmax(0,1fr)_10rem]">
+            <PartyInput
+              label="Συναλλασσόμενος"
+              value={party}
+              onChange={setParty}
+              options={partyOptions(state)}
+              placeholder="Γράψτε ή διαλέξτε προμηθευτή"
+            />
             {amountField}
           </div>
         ) : (

@@ -1,15 +1,16 @@
-import { Link } from "@tanstack/react-router";
 import {
   ChevronUp,
   CreditCard,
   Delete,
   History,
+  Menu,
   Minus,
   Pencil,
   PauseCircle,
   Plus,
   ScanBarcode,
-  Settings,
+  Search,
+  Truck,
   Wallet,
   X,
 } from "lucide-react";
@@ -50,10 +51,12 @@ import { getPos, newId, stamp, updatePos, usePos } from "@/lib/pos/store";
 import type { CartLine, Product, QuickGroup } from "@/lib/pos/types";
 import { parsePrice } from "@/lib/pos/import";
 import { Btn, Field, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
+import { DeliveryModal, FindProductModal, SideDrawer, StockTakeModal } from "./QuickTools";
 import { TillModal } from "./TillModal";
 import { CloseShiftModal } from "./ZReport";
 
-type ModalKind = null | "cash" | "parked" | "button" | "till" | "z";
+type ModalKind =
+  null | "cash" | "parked" | "button" | "till" | "z" | "menu" | "find" | "delivery" | "count";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
@@ -89,20 +92,16 @@ function Clock() {
   );
 }
 
-function BrandMark({ large = false }: { large?: boolean }) {
+function BrandMark() {
   return (
-    <span
-      className={cn(
-        "shrink-0 items-center rounded-full bg-highlight text-center font-extrabold tracking-wide text-highlight-foreground",
-        large
-          ? "inline-flex px-6 py-3 text-lg md:px-8 md:py-5 md:text-2xl"
-          : "hidden h-12 px-4 text-sm sm:inline-flex",
-      )}
-    >
+    <span className="inline-flex shrink-0 items-center rounded-full bg-highlight px-6 py-3 text-center text-lg font-extrabold tracking-wide text-highlight-foreground md:px-8 md:py-5 md:text-2xl">
       {SHOP_NAME}
     </span>
   );
 }
+
+const labelledBarButton =
+  "inline-flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-3 font-bold text-primary shadow-soft hover:bg-accent active:scale-95 lg:px-4";
 
 export function SaleScreen() {
   const state = usePos();
@@ -277,7 +276,33 @@ export function SaleScreen() {
   return (
     <div className="flex min-h-dvh flex-col bg-background md:h-dvh md:overflow-hidden">
       <header className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <BrandMark />
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setModal("menu")}
+          className="inline-flex h-12 min-w-0 shrink items-center gap-2 rounded-full bg-highlight px-4 text-sm font-extrabold tracking-wide text-highlight-foreground transition hover:brightness-105 active:scale-95"
+        >
+          <Menu className="size-5 shrink-0" />
+          <span className="truncate">{SHOP_NAME}</span>
+        </button>
+        <button
+          type="button"
+          aria-label="Εύρεση προϊόντος"
+          className={labelledBarButton}
+          onClick={() => setModal("find")}
+        >
+          <Search className="size-5" />
+          <span className="hidden lg:inline">Εύρεση</span>
+        </button>
+        <button
+          type="button"
+          aria-label="Γρήγορη παραλαβή παραγγελίας"
+          className={labelledBarButton}
+          onClick={() => setModal("delivery")}
+        >
+          <Truck className="size-5" />
+          <span className="hidden lg:inline">Παραλαβή</span>
+        </button>
         <button
           type="button"
           aria-label="Αναμονή απόδειξης"
@@ -338,14 +363,6 @@ export function SaleScreen() {
             <Wallet className="size-5" />
             Ταμείο
           </button>
-          <Link
-            to="/admin"
-            aria-label="Διαχείριση"
-            className="inline-flex h-12 shrink-0 items-center gap-2 rounded-xl bg-card px-4 font-bold text-primary shadow-soft hover:bg-accent"
-          >
-            <Settings className="size-5" />
-            <span className="hidden sm:inline">Διαχείριση</span>
-          </Link>
         </div>
       </header>
 
@@ -372,7 +389,7 @@ export function SaleScreen() {
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {empty ? (
                   <div className="flex h-full min-h-40 flex-col items-center justify-center gap-4 px-6 text-center text-muted-foreground">
-                    <BrandMark large />
+                    <BrandMark />
                     <p className="text-sm">
                       Σκανάρετε ένα προϊόν ή διαλέξτε κατηγορία από κάτω για να ξεκινήσετε.
                     </p>
@@ -664,6 +681,12 @@ export function SaleScreen() {
         <TillModal onClose={() => setModal(null)} onCloseShift={() => setModal("z")} />
       )}
       {modal === "z" && <CloseShiftModal onClose={() => setModal(null)} />}
+      {modal === "menu" && (
+        <SideDrawer onClose={() => setModal(null)} onCount={() => setModal("count")} />
+      )}
+      {modal === "find" && <FindProductModal onClose={() => setModal(null)} onPick={add} />}
+      {modal === "delivery" && <DeliveryModal onClose={() => setModal(null)} />}
+      {modal === "count" && <StockTakeModal onClose={() => setModal(null)} />}
       {modal === "cash" && (
         <CashModal
           total={total}
