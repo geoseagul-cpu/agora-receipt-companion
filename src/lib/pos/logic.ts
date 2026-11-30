@@ -885,7 +885,7 @@ export const formatTimeSec = (iso: string) =>
   });
 
 /** The newest receipt that still counts, for the "previous transaction" figures. */
-export const lastReceipt = (state: PosState) => state.receipts.findLast((r) => !r.voidedAt);
+export const lastReceipt = (state: PosState) => state.receipts.filter((r) => !r.voidedAt).at(-1);
 
 export type LedgerKind = "sale" | "waste" | MovementKind;
 
