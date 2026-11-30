@@ -71,6 +71,8 @@ export interface Receipt {
   value?: number;
   /** Set when the shift containing this receipt was closed. */
   closedAt?: string;
+  /** Set when the receipt was cancelled: it no longer counts anywhere and its stock went back. */
+  voidedAt?: string;
 }
 
 export interface ShiftClosure {
@@ -98,6 +100,18 @@ export interface CashMovement {
   note?: string;
   /** Set when the shift containing this movement was closed. */
   closedAt?: string;
+  /** Set when the movement was cancelled: it no longer counts in the drawer. */
+  voidedAt?: string;
+}
+
+/** The shift that is running now, as the operator opened it. */
+export interface Shift {
+  id: string;
+  number: number;
+  openedAt: string;
+  operator: string;
+  /** Cash put in the drawer at the start, typed by hand every time. */
+  float: number;
 }
 
 /** The figures of a closed shift, kept as they were at closing time. */
@@ -117,8 +131,15 @@ export interface ZReport {
   collections: number;
   withdrawals: number;
   deposits: number;
-  /** Cash sales plus money put in, minus money taken out. */
+  /** Starting float plus cash sales and money put in, minus money taken out. */
   expectedCash: number;
+  /** Kept from the shift opening; missing on shifts closed before openings existed. */
+  openedAt?: string;
+  operator?: string;
+  float?: number;
+  /** Cash counted in the drawer at closing, and how far it is from `expectedCash`. */
+  counted?: number;
+  variance?: number;
 }
 
 /** Goods that arrived from a supplier, noted at the till with what was paid for them. */
@@ -172,6 +193,10 @@ export interface PosState {
   deliveries: Delivery[];
   stockTakes: StockTake[];
   nextNumber: number;
+  /** Missing while no shift is open. */
+  shift?: Shift;
+  /** A closing difference of this many euros or more asks for a second look. */
+  varianceLimit?: number;
   quickGroups: QuickGroup[];
   /** Version of the built-in product list already added to this device. */
   catalogVersion?: number;

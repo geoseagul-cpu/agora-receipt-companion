@@ -13,6 +13,7 @@ import {
   type Product,
   type QuickGroup,
   type Receipt,
+  type Shift,
   type ZReport,
 } from "./types";
 
@@ -181,10 +182,10 @@ export function completeSale(
 }
 
 /** Sold lines leave the stock, returned lines go back into it. */
-function takeFromStock(products: Product[], lines: CartLine[]): Product[] {
+function takeFromStock(products: Product[], lines: CartLine[], sign: 1 | -1 = 1): Product[] {
   const sold = new Map<string, number>();
   for (const line of lines)
-    sold.set(line.productId, (sold.get(line.productId) ?? 0) + signedQty(line));
+    sold.set(line.productId, (sold.get(line.productId) ?? 0) + sign * signedQty(line));
   return products.map((p) => {
     const qty = sold.get(p.id);
     return qty === undefined ? p : { ...p, stock: stockOf(p) - qty };
@@ -254,7 +255,9 @@ export function settleCustomer(state: PosState, customerId: string, amount: numb
   };
 }
 
-export const openReceipts = (receipts: Receipt[]) => receipts.filter((r) => !r.closedAt);
+/** Receipts of the running shift; cancelled ones count nowhere. */
+export const openReceipts = (receipts: Receipt[]) =>
+  receipts.filter((r) => !r.closedAt && !r.voidedAt);
 
 export function shiftSummary(receipts: Receipt[]) {
   const sum = (m: PaymentMethod) =>
@@ -286,7 +289,8 @@ export const MOVEMENT_LABEL: Record<MovementKind, string> = {
 export const movementNeedsParty = (kind: MovementKind) =>
   kind === "payment" || kind === "collection";
 
-export const openMovements = (movements: CashMovement[]) => movements.filter((m) => !m.closedAt);
+export const openMovements = (movements: CashMovement[]) =>
+  movements.filter((m) => !m.closedAt && !m.voidedAt);
 
 export function movementTotals(movements: CashMovement[]) {
   const sum = (kind: MovementKind) =>
@@ -299,11 +303,59 @@ export function movementTotals(movements: CashMovement[]) {
   };
 }
 
-/** Collections and deposits put cash in the drawer; payments and withdrawals take it out. */
+/**
+ * Cash that should be in the drawer: starting float + cash sales + collections + deposits
+ * − payments − withdrawals.
+ */
 export const expectedDrawer = (
   cashSales: number,
   t: { payments: number; collections: number; withdrawals: number; deposits: number },
-) => round2(cashSales + t.collections + t.deposits - t.payments - t.withdrawals);
+  float = 0,
+) => round2(float + cashSales + t.collections + t.deposits - t.payments - t.withdrawals);
+
+export const DEFAULT_VARIANCE_LIMIT = 10;
+export const varianceLimitOf = (state: PosState) => state.varianceLimit ?? DEFAULT_VARIANCE_LIMIT;
+
+/** Counted cash minus expected cash: negative when money is missing. */
+export const cashVariance = (counted: number, expected: number) => round2(counted - expected);
+
+/** A difference at or over the limit, either way, must be confirmed before the shift closes. */
+export const overVarianceLimit = (variance: number, limit: number) =>
+  variance !== 0 && Math.abs(variance) >= limit;
+
+export function setVarianceLimit(state: PosState, limit: number): PosState {
+  if (!(limit >= 0)) throw new Error("Το όριο δεν είναι έγκυρο.");
+  return { ...state, varianceLimit: round2(limit) };
+}
+
+export const formatSigned = (n: number) => `${n > 0 ? "+" : ""}${formatMoney(n)}`;
+
+/** Offered as operator at the next opening. */
+export const lastOperator = (state: PosState) =>
+  state.shift?.operator ?? state.zReports.at(-1)?.operator ?? "admin";
+
+/**
+ * Starts a shift. The float is what the operator typed now: nothing is carried over
+ * from the shift before.
+ */
+export function openShift(
+  state: PosState,
+  input: { operator: string; float: number },
+  meta: { id: string; now: string },
+): PosState {
+  if (state.shift) throw new Error("Υπάρχει ήδη ανοιχτή βάρδια.");
+  const operator = input.operator.trim();
+  if (!operator) throw new Error("Γράψτε τον χειριστή.");
+  if (!(input.float >= 0)) throw new Error("Γράψτε το ποσό έναρξης της βάρδιας.");
+  const shift: Shift = {
+    id: meta.id,
+    number: state.closures.length + state.zReports.length + 1,
+    openedAt: meta.now,
+    operator,
+    float: round2(input.float),
+  };
+  return { ...state, shift };
+}
 
 /** An amount typed in a form field, with comma or dot: "12,5", "12.50". */
 export function parseAmountText(text: string): number | null {
@@ -368,6 +420,7 @@ export function zReportList(state: PosState): ZReport[] {
 export function draftZReport(state: PosState, meta: { id: string; now: string }): ZReport {
   const summary = shiftSummary(openReceipts(state.receipts));
   const moves = movementTotals(openMovements(state.movements));
+  const shift = state.shift;
   const number = state.closures.length + state.zReports.length + 1;
   return {
     id: meta.id,
@@ -376,28 +429,78 @@ export function draftZReport(state: PosState, meta: { id: string; now: string })
     closedAt: meta.now,
     ...summary,
     ...moves,
-    expectedCash: expectedDrawer(summary.cash, moves),
+    expectedCash: expectedDrawer(summary.cash, moves, shift?.float ?? 0),
+    ...(shift ? { openedAt: shift.openedAt, operator: shift.operator, float: shift.float } : {}),
   };
 }
 
 export const hasOpenShift = (state: PosState) =>
-  openReceipts(state.receipts).length > 0 || openMovements(state.movements).length > 0;
+  state.shift !== undefined ||
+  openReceipts(state.receipts).length > 0 ||
+  openMovements(state.movements).length > 0;
 
-/** Files the Z report and starts the next shift from zero. */
-export function closeShift(state: PosState, meta: { id: string; now: string }): PosState {
+/**
+ * Files the shift report and leaves no shift open. `counted` is the cash found in the
+ * drawer; the report keeps it with its difference from the expected cash.
+ */
+export function closeShift(
+  state: PosState,
+  meta: { id: string; now: string },
+  counted?: number,
+): PosState {
   if (!hasOpenShift(state)) return state;
+  if (counted !== undefined && !(counted >= 0)) {
+    throw new Error("Γράψτε το ποσό που μετρήσατε στο συρτάρι.");
+  }
   const close = <T extends { closedAt?: string }>(x: T): T =>
     x.closedAt ? x : { ...x, closedAt: meta.now };
+  const draft = draftZReport(state, meta);
+  const report: ZReport =
+    counted === undefined
+      ? draft
+      : {
+          ...draft,
+          counted: round2(counted),
+          variance: cashVariance(counted, draft.expectedCash),
+        };
+  const { shift: _shift, ...rest } = state;
   return {
-    ...state,
+    ...rest,
     receipts: state.receipts.map(close),
     movements: state.movements.map(close),
-    zReports: [...state.zReports, draftZReport(state, meta)],
+    zReports: [...state.zReports, report],
   };
 }
 
 export const receiptsOfZ = (receipts: Receipt[], report: ZReport) =>
-  receipts.filter((r) => r.closedAt === report.closedAt);
+  receipts.filter((r) => r.closedAt === report.closedAt && !r.voidedAt);
+
+/** The calendar day of a moment on this device, as YYYY-MM-DD. */
+export function dayKey(iso: string): string {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+export interface ShiftFilter {
+  from?: string;
+  to?: string;
+  operator?: string;
+  /** Only shifts whose counted cash differed from the expected cash. */
+  withVariance?: boolean;
+}
+
+/** Closed shifts by closing day (YYYY-MM-DD, both ends included) and operator. */
+export function filterShifts(reports: ZReport[], f: ShiftFilter): ZReport[] {
+  const who = normalizeText(f.operator ?? "");
+  return reports.filter((z) => {
+    const day = dayKey(z.closedAt);
+    if (f.from && day < f.from) return false;
+    if (f.to && day > f.to) return false;
+    if (who && !normalizeText(z.operator ?? "").includes(who)) return false;
+    return !f.withVariance || (z.variance ?? 0) !== 0;
+  });
+}
 
 export const formatDate = (iso: string) => new Date(iso).toLocaleDateString("el-GR");
 
@@ -412,11 +515,11 @@ const csvCell = (v: string | number) => {
  */
 export function zReportToCsv(report: ZReport, receipts: Receipt[]): string {
   const rows: (string | number)[][] = [
-    ["ΔΕΛΤΙΟ Ζ", SHOP_NAME],
-    ["Αριθμός Ζ", String(report.number)],
+    ["ΚΛΕΙΣΙΜΟ ΒΑΡΔΙΑΣ", SHOP_NAME],
     ["Βάρδια", String(report.shift)],
     ["Ημερομηνία", formatDate(report.closedAt)],
     ["Ώρα", formatTime(report.closedAt)],
+    ...(report.operator ? [["Χειριστής", report.operator]] : []),
     [],
     ["Τζίρος", report.total],
     ["Αποδείξεις", String(report.count)],
@@ -428,7 +531,10 @@ export function zReportToCsv(report: ZReport, receipts: Receipt[]): string {
     ["Εισπράξεις", report.collections],
     ["Αναλήψεις", report.withdrawals],
     ["Καταθέσεις", report.deposits],
-    ["Αναμενόμενο υπόλοιπο συρταριού", report.expectedCash],
+    ...(report.float !== undefined ? [["Αρχική μαγιά", report.float]] : []),
+    ["Αναμενόμενα μετρητά συρταριού", report.expectedCash],
+    ...(report.counted !== undefined ? [["Καταμετρημένα μετρητά", report.counted]] : []),
+    ...(report.variance !== undefined ? [["Διαφορά", report.variance]] : []),
     [],
     ["Αποδείξεις καταστροφής", String(report.waste)],
     ["Αξία καταστροφής", report.wasteValue],
@@ -768,4 +874,169 @@ export function countStock(
     products: state.products.map((p) => (p.id === product.id ? { ...p, stock: input.counted } : p)),
     stockTakes: [...state.stockTakes.filter((t) => t.id !== take.id), updated],
   };
+}
+
+export const formatTimeSec = (iso: string) =>
+  new Date(iso).toLocaleTimeString("el-GR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+/** The newest receipt that still counts, for the "previous transaction" figures. */
+export const lastReceipt = (state: PosState) => state.receipts.findLast((r) => !r.voidedAt);
+
+export type LedgerKind = "sale" | "waste" | MovementKind;
+
+export const LEDGER_KINDS: LedgerKind[] = [
+  "sale",
+  "payment",
+  "collection",
+  "deposit",
+  "withdrawal",
+  "waste",
+];
+
+/** Short names for the type filter. */
+export const LEDGER_FILTER_LABEL: Record<LedgerKind, string> = {
+  sale: "Πώληση",
+  waste: "Καταστροφή",
+  ...MOVEMENT_LABEL,
+};
+
+/** The document name shown on each transaction. */
+export const LEDGER_LABEL: Record<LedgerKind, string> = {
+  sale: "Απόδειξη Λιανικής",
+  waste: "Απόδειξη Καταστροφής",
+  payment: "Πληρωμή Προμηθευτή",
+  collection: "Είσπραξη",
+  withdrawal: "Ανάληψη",
+  deposit: "Κατάθεση",
+};
+
+/** Movements show a plain reason only: no supplier, document number or note. */
+const MOVEMENT_REASON: Record<MovementKind, string> = {
+  payment: "Πληρωμή τιμολογίου",
+  collection: "Είσπραξη",
+  withdrawal: "Ανάληψη",
+  deposit: "Κατάθεση",
+};
+
+const MOVEMENT_SIGN: Record<MovementKind, 1 | -1> = {
+  payment: -1,
+  collection: 1,
+  withdrawal: -1,
+  deposit: 1,
+};
+
+/** One row of "previous transactions": a receipt or a cash movement. */
+export interface LedgerEntry {
+  id: string;
+  source: "receipt" | "movement";
+  kind: LedgerKind;
+  at: string;
+  /** Receipt number; movements have none. */
+  number?: number;
+  /** Positive when money came in, negative when it went out. */
+  amount: number;
+  payment: PaymentMethod;
+  lines: CartLine[];
+  /** Shown instead of products on a movement. */
+  reason: string;
+  voided: boolean;
+  /** Its shift has closed, so it can no longer be cancelled. */
+  locked: boolean;
+}
+
+/** Everything that happened on one day (YYYY-MM-DD), newest first. */
+export function ledgerOfDay(
+  state: PosState,
+  filter: { day: string; kind?: LedgerKind; text?: string },
+): LedgerEntry[] {
+  const q = normalizeText(filter.text ?? "");
+  const receipts: LedgerEntry[] = state.receipts.map((r) => ({
+    id: r.id,
+    source: "receipt",
+    kind: r.kind === "waste" ? "waste" : "sale",
+    at: r.createdAt,
+    number: r.number,
+    amount: r.total,
+    payment: r.payment,
+    lines: r.lines,
+    reason: "",
+    voided: r.voidedAt !== undefined,
+    locked: r.closedAt !== undefined,
+  }));
+  const movements: LedgerEntry[] = state.movements.map((m) => ({
+    id: m.id,
+    source: "movement",
+    kind: m.kind,
+    at: m.createdAt,
+    amount: round2(MOVEMENT_SIGN[m.kind] * m.amount),
+    payment: "cash",
+    lines: [],
+    reason: MOVEMENT_REASON[m.kind],
+    voided: m.voidedAt !== undefined,
+    locked: m.closedAt !== undefined,
+  }));
+  return [...receipts, ...movements]
+    .filter((e) => dayKey(e.at) === filter.day)
+    .filter((e) => !filter.kind || e.kind === filter.kind)
+    .filter(
+      (e) =>
+        !q ||
+        String(e.number ?? "") === q ||
+        e.lines.some((l) => normalizeText(l.name).includes(q)) ||
+        normalizeText(e.reason).includes(q),
+    )
+    .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+const SHIFT_CLOSED = "Η βάρδια αυτής της συναλλαγής έχει κλείσει και δεν ακυρώνεται.";
+
+/** Cancels a receipt of the running shift: its money no longer counts and its stock goes back. */
+export function voidReceipt(state: PosState, receiptId: string, now: string): PosState {
+  const receipt = state.receipts.find((r) => r.id === receiptId);
+  if (!receipt || receipt.voidedAt) return state;
+  if (receipt.closedAt) throw new Error(SHIFT_CLOSED);
+  return {
+    ...state,
+    products: takeFromStock(state.products, receipt.lines, -1),
+    customers:
+      receipt.payment === "credit" && receipt.customerId
+        ? state.customers.map((c) =>
+            c.id === receipt.customerId ? { ...c, balance: round2(c.balance - receipt.total) } : c,
+          )
+        : state.customers,
+    receipts: state.receipts.map((r) => (r.id === receiptId ? { ...r, voidedAt: now } : r)),
+  };
+}
+
+/** Cancels a cash movement of the running shift; a delivery paid by it becomes unpaid. */
+export function voidMovement(state: PosState, movementId: string, now: string): PosState {
+  const movement = state.movements.find((m) => m.id === movementId);
+  if (!movement || movement.voidedAt) return state;
+  if (movement.closedAt) throw new Error(SHIFT_CLOSED);
+  return {
+    ...state,
+    movements: state.movements.map((m) => (m.id === movementId ? { ...m, voidedAt: now } : m)),
+    deliveries: state.deliveries.map((d) => (`${d.id}-pay` === movementId ? { ...d, paid: 0 } : d)),
+  };
+}
+
+/**
+ * Starts a return from an old receipt: its sold lines are put on the empty receipt as
+ * returns, for the cashier to take off whatever is not coming back.
+ */
+export function refundToCart(state: PosState, receiptId: string): PosState {
+  const receipt = state.receipts.find((r) => r.id === receiptId);
+  const lines = (receipt?.lines ?? []).filter((l) => !l.refund);
+  if (!receipt || receipt.voidedAt || receipt.kind === "waste" || lines.length === 0) {
+    throw new Error("Σε αυτή τη συναλλαγή δεν γίνεται επιστροφή.");
+  }
+  if (state.cart.length > 0) {
+    throw new Error("Ολοκληρώστε ή βάλτε σε αναμονή την τρέχουσα απόδειξη πρώτα.");
+  }
+  return { ...state, cart: lines.map((l) => ({ ...l, refund: true })) };
 }

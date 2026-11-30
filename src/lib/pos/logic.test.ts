@@ -35,6 +35,14 @@ import {
   receiveDelivery,
   searchProducts,
   suggestParties,
+  openShift,
+  overVarianceLimit,
+  filterShifts,
+  ledgerOfDay,
+  voidReceipt,
+  voidMovement,
+  refundToCart,
+  dayKey,
 } from "./logic";
 import { guessMapping, parsePrice, previewImport } from "./import";
 import type { PosState, Product } from "./types";
@@ -188,9 +196,9 @@ describe("ταμείο", () => {
       expectedCash: 0,
     });
     expect(closeShift(closed, at("z2"))).toBe(closed);
-    expect(zReportToCsv(z, receiptsOfZ(closed.receipts, z)).startsWith("\uFEFFΔΕΛΤΙΟ Ζ;")).toBe(
-      true,
-    );
+    expect(
+      zReportToCsv(z, receiptsOfZ(closed.receipts, z)).startsWith("\uFEFFΚΛΕΙΣΙΜΟ ΒΑΡΔΙΑΣ;"),
+    ).toBe(true);
   });
 
   it("refuses a movement without an amount, and a payment without a name", () => {
@@ -510,7 +518,7 @@ describe("quick delivery and stock take", () => {
     const s = receiveDelivery(base(), { supplier: "ανθυμιαδης ηλιας" }, at("d1"));
     const options = partyOptions(receiveDelivery(s, { supplier: "Καρέλιας" }, at("d2")));
     expect(options).toContain("ΑΝΘΥΜΙΑΔΗΣ ΗΛΙΑΣ");
-    expect(options.filter((o) => o.toLowerCase().startsWith("ανθ"))).toHaveLength(0);
+    expect(options.filter((o) => o.toLowerCase().startsWith("ανθ"))).toHaveLength(1);
     expect(options.at(-1)).toBe("Καρέλιας");
     expect(suggestParties(options, "θεοδ")).toEqual(["ΘΕΟΔΟΣΙΑΔΗΣ ΚΥΡ. ΘΕΟΔΩΡΟΣ"]);
     expect(suggestParties(options, "")).toEqual(options);
@@ -543,5 +551,132 @@ describe("quick delivery and stock take", () => {
     expect(searchProducts(products, "11", "barcode").map((p) => p.id)).toEqual(["p1", "p3"]);
     expect(searchProducts(products, "cola", "barcode")).toEqual([]);
     expect(searchProducts(products, "", "name")).toEqual([]);
+  });
+});
+
+describe("shifts and cash reconciliation", () => {
+  const at = (id: string, now = "2026-11-30T10:00:00.000Z") => ({ id, now });
+
+  it("expected cash = float + cash sales + collections + deposits − payments − withdrawals", () => {
+    let s = openShift(base(), { operator: "Γιώργος", float: 50 }, at("sh1"));
+    s = sell(s, [cola, cola], "cash", "r1"); // 3,00 cash
+    s = sell(s, [coffee], "card", "r2"); // card: not in the drawer
+    s = addMovement(s, { kind: "collection", amount: 10, party: "Νίκος" }, at("m1"));
+    s = addMovement(s, { kind: "deposit", amount: 20 }, at("m2"));
+    s = addMovement(s, { kind: "payment", amount: 7, party: "Καρέλιας" }, at("m3"));
+    s = addMovement(s, { kind: "withdrawal", amount: 4 }, at("m4"));
+    expect(draftZReport(s, at("z1")).expectedCash).toBe(72);
+  });
+
+  it("difference = counted − expected, kept with the operator on the closed shift", () => {
+    let s = openShift(base(), { operator: "Γιώργος", float: 50 }, at("sh1"));
+    s = sell(s, [cola, cola], "cash", "r1");
+    const closed = closeShift(s, at("z1", "2026-11-30T20:00:00.000Z"), 51.5);
+    expect(closed.zReports[0]).toMatchObject({
+      operator: "Γιώργος",
+      float: 50,
+      expectedCash: 53,
+      counted: 51.5,
+      variance: -1.5,
+    });
+    expect(closed.shift).toBeUndefined();
+    expect(hasOpenShift(closed)).toBe(false);
+  });
+
+  it("the next shift starts from the float typed then, not from the cash left before", () => {
+    let s = openShift(base(), { operator: "Γιώργος", float: 50 }, at("sh1"));
+    s = sell(s, [cola], "cash", "r1");
+    s = closeShift(s, at("z1"), 51.5);
+    s = openShift(s, { operator: "Μαρία", float: 30 }, at("sh2"));
+    expect(draftZReport(s, at("z2"))).toMatchObject({ float: 30, expectedCash: 30, shift: 2 });
+  });
+
+  it("an opening needs an operator and an amount, and only one shift runs at a time", () => {
+    expect(() => openShift(base(), { operator: " ", float: 10 }, at("a"))).toThrow();
+    expect(() => openShift(base(), { operator: "Γιώργος", float: -1 }, at("a"))).toThrow();
+    const open = openShift(base(), { operator: "Γιώργος", float: 0 }, at("a"));
+    expect(() => openShift(open, { operator: "Μαρία", float: 5 }, at("b"))).toThrow();
+  });
+
+  it("a difference of 10 € or more, either way, raises the alert", () => {
+    expect(overVarianceLimit(-10, 10)).toBe(true);
+    expect(overVarianceLimit(12.3, 10)).toBe(true);
+    expect(overVarianceLimit(9.99, 10)).toBe(false);
+    expect(overVarianceLimit(0, 10)).toBe(false);
+  });
+
+  it("closed shifts are found by day, by operator and by having a difference", () => {
+    let s = openShift(base(), { operator: "Γιώργος", float: 10 }, at("a"));
+    s = closeShift(s, at("z1", "2026-11-28T12:00:00.000Z"), 10);
+    s = openShift(s, { operator: "Μαρία", float: 10 }, at("b"));
+    s = closeShift(s, at("z2", "2026-11-30T12:00:00.000Z"), 8);
+    const ids = (f: Parameters<typeof filterShifts>[1]) =>
+      filterShifts(s.zReports, f).map((z) => z.id);
+    expect(ids({})).toEqual(["z1", "z2"]);
+    expect(ids({ operator: "μαρια" })).toEqual(["z2"]);
+    expect(ids({ from: "2026-11-29", to: "2026-11-30" })).toEqual(["z2"]);
+    expect(ids({ to: "2026-11-28" })).toEqual(["z1"]);
+    expect(ids({ withVariance: true })).toEqual(["z2"]);
+  });
+});
+
+describe("previous transactions", () => {
+  const noon = "2026-11-30T12:00:00.000Z";
+  const day = dayKey(noon);
+  const setup = () => {
+    let s: PosState = { ...base(), products: [{ ...cola, stock: 5 }, coffee] };
+    s = sell(s, [cola, cola], "cash", "r1");
+    s = { ...s, receipts: s.receipts.map((r) => ({ ...r, createdAt: noon })) };
+    s = addMovement(
+      s,
+      { kind: "payment", amount: 7, party: "Καρέλιας", note: "τιμ. 15" },
+      { id: "m1", now: "2026-11-30T12:05:00.000Z" },
+    );
+    return s;
+  };
+
+  it("lists the day's receipts and movements, newest first, a movement with its plain reason", () => {
+    const list = ledgerOfDay(setup(), { day });
+    expect(list.map((e) => [e.kind, e.amount, e.reason])).toEqual([
+      ["payment", -7, "Πληρωμή τιμολογίου"],
+      ["sale", 3, ""],
+    ]);
+    expect(list[1]?.lines).toMatchObject([{ name: "Cola", qty: 2, price: 1.5 }]);
+    expect(ledgerOfDay(setup(), { day: "2026-11-01" })).toEqual([]);
+  });
+
+  it("filters by type, receipt number or product name", () => {
+    const s = setup();
+    expect(ledgerOfDay(s, { day, kind: "payment" }).map((e) => e.id)).toEqual(["m1"]);
+    expect(ledgerOfDay(s, { day, text: "col" }).map((e) => e.id)).toEqual(["r1"]);
+    expect(ledgerOfDay(s, { day, text: "1" }).map((e) => e.id)).toEqual(["r1"]);
+    expect(ledgerOfDay(s, { day, text: "καρελ" })).toEqual([]);
+  });
+
+  it("a cancelled receipt leaves the till and gives its stock back", () => {
+    const s = voidReceipt(setup(), "r1", noon);
+    expect(s.products[0]?.stock).toBe(5);
+    expect(shiftSummary(openReceipts(s.receipts)).total).toBe(0);
+    expect(ledgerOfDay(s, { day, kind: "sale" })[0]?.voided).toBe(true);
+  });
+
+  it("a cancelled movement no longer changes the drawer", () => {
+    const s = voidMovement(setup(), "m1", noon);
+    expect(draftZReport(s, { id: "z", now: noon })).toMatchObject({ payments: 0, expectedCash: 3 });
+  });
+
+  it("nothing of a closed shift can be cancelled", () => {
+    const closed = closeShift(setup(), { id: "z", now: noon });
+    expect(() => voidReceipt(closed, "r1", noon)).toThrow();
+    expect(() => voidMovement(closed, "m1", noon)).toThrow();
+  });
+
+  it("a return puts the receipt's products on an empty receipt as returns", () => {
+    const s = setup();
+    expect(refundToCart(s, "r1").cart).toEqual([
+      { productId: "p1", name: "Cola", price: 1.5, qty: 2, refund: true },
+    ]);
+    const busy = { ...s, cart: addToCart([], coffee) };
+    expect(() => refundToCart(busy, "r1")).toThrow();
   });
 });

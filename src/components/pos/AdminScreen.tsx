@@ -11,7 +11,7 @@ import { NumPad } from "./ui";
 const TABS = [
   { id: "products", label: "Προϊόντα" },
   { id: "customers", label: "Πελάτες (Βερεσέ)" },
-  { id: "day", label: "Ταμείο Ημέρας (Ζ)" },
+  { id: "day", label: "Βάρδιες" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 

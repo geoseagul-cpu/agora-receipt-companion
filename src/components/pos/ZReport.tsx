@@ -1,20 +1,14 @@
 import { FileDown, Printer } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { toast } from "sonner";
 import {
   SHOP_NAME,
-  closeShift,
-  draftZReport,
   formatDate,
   formatMoney,
+  formatSigned,
   formatTime,
-  hasOpenShift,
-  openReceipts,
-  receiptsOfZ,
   zReportToCsv,
 } from "@/lib/pos/logic";
-import { getPos, stamp, updatePos, usePos } from "@/lib/pos/store";
 import type { Receipt, ZReport } from "@/lib/pos/types";
 import { Btn, Modal } from "./ui";
 
@@ -29,7 +23,7 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
 
 const Rule = () => <hr className="my-2 border-t border-dashed border-paper-ink" />;
 
-/** The Z report as an 80mm till slip. */
+/** The shift report as an 80mm till slip. */
 export function ZSlip({ report }: { report: ZReport }) {
   return (
     <div
@@ -37,12 +31,20 @@ export function ZSlip({ report }: { report: ZReport }) {
       className="mx-auto w-[80mm] max-w-full bg-paper px-[4mm] py-[5mm] font-mono text-[13px] leading-snug text-paper-ink"
     >
       <p className="text-center text-base font-bold">{SHOP_NAME}</p>
-      <p className="text-center">ΔΕΛΤΙΟ ΚΛΕΙΣΙΜΑΤΟΣ (Ζ)</p>
+      <p className="text-center">ΑΝΑΦΟΡΑ ΚΛΕΙΣΙΜΑΤΟΣ ΒΑΡΔΙΑΣ</p>
       <Rule />
-      <Row label="Ημερομηνία" value={formatDate(report.closedAt)} />
-      <Row label="Ώρα" value={formatTime(report.closedAt)} />
       <Row label="Βάρδια #" value={String(report.shift)} />
-      <Row label="Αριθμός Ζ" value={String(report.number)} />
+      {report.operator && <Row label="Χειριστής" value={report.operator} />}
+      {report.openedAt && (
+        <Row
+          label="Έναρξη"
+          value={`${formatDate(report.openedAt)} ${formatTime(report.openedAt)}`}
+        />
+      )}
+      <Row
+        label="Κλείσιμο"
+        value={`${formatDate(report.closedAt)} ${formatTime(report.closedAt)}`}
+      />
       <Rule />
       <p className="font-bold">ΤΖΙΡΟΣ</p>
       <Row label="Σύνολο πωλήσεων" value={formatMoney(report.total)} strong />
@@ -53,12 +55,20 @@ export function ZSlip({ report }: { report: ZReport }) {
       <Row label="Κάρτα (POS)" value={formatMoney(report.card)} />
       {report.credit !== 0 && <Row label="Πίστωση" value={formatMoney(report.credit)} />}
       <Rule />
-      <p className="font-bold">ΚΙΝΗΣΕΙΣ ΤΑΜΕΙΟΥ</p>
+      <p className="font-bold">ΜΕΤΡΗΤΑ ΣΥΡΤΑΡΙΟΥ</p>
+      <Row label="Αρχική μαγιά" value={formatMoney(report.float ?? 0)} />
+      <Row label="Πωλήσεις μετρητών" value={formatMoney(report.cash)} />
       <Row label="Πληρωμές" value={formatMoney(-report.payments)} />
       <Row label="Εισπράξεις" value={formatMoney(report.collections)} />
       <Row label="Αναλήψεις" value={formatMoney(-report.withdrawals)} />
       <Row label="Καταθέσεις" value={formatMoney(report.deposits)} />
-      <Row label="Αναμ. υπόλοιπο συρταριού" value={formatMoney(report.expectedCash)} strong />
+      <Row label="Αναμενόμενα μετρητά" value={formatMoney(report.expectedCash)} strong />
+      {report.counted !== undefined && (
+        <Row label="Καταμετρημένα" value={formatMoney(report.counted)} strong />
+      )}
+      {report.variance !== undefined && (
+        <Row label="ΔΙΑΦΟΡΑ" value={formatSigned(report.variance)} strong />
+      )}
       <Rule />
       <p className="font-bold">ΛΟΙΠΕΣ ΚΙΝΗΣΕΙΣ</p>
       <Row label="Αποδείξεις καταστροφής" value={String(report.waste)} />
@@ -74,7 +84,7 @@ function downloadCsv(report: ZReport, receipts: Receipt[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `Z-${String(report.number).padStart(4, "0")}-${report.closedAt.slice(0, 10)}.csv`;
+  a.download = `Vardia-${String(report.number).padStart(4, "0")}-${report.closedAt.slice(0, 10)}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -118,50 +128,5 @@ export function ZReportModal({
         document.body,
       )}
     </Modal>
-  );
-}
-
-/** Shows what the running shift comes to and, once confirmed, files it and starts the next one. */
-export function CloseShiftModal({ onClose }: { onClose: () => void }) {
-  const state = usePos();
-  const [meta] = useState(stamp);
-  const [saved, setSaved] = useState<ZReport | null>(null);
-  const report = saved ?? draftZReport(state, meta);
-  const receipts = saved ? receiptsOfZ(state.receipts, saved) : openReceipts(state.receipts);
-
-  const finalize = () => {
-    if (!window.confirm("Να κλείσει η βάρδια; Το ταμείο θα μηδενίσει για την επόμενη.")) return;
-    const at = stamp();
-    updatePos((s) => closeShift(s, at));
-    const filed = getPos().zReports.find((z) => z.id === at.id);
-    if (!filed) return;
-    setSaved(filed);
-    toast.success(`Η βάρδια έκλεισε. Δελτίο Ζ #${filed.number}`);
-  };
-
-  return (
-    <ZReportModal
-      title={saved ? `Δελτίο Ζ #${saved.number}` : "Κλείσιμο βάρδιας"}
-      report={report}
-      receipts={receipts}
-      onClose={onClose}
-    >
-      {saved ? (
-        <p className="text-center text-sm font-semibold text-muted-foreground">
-          Η βάρδια έκλεισε και το δελτίο φυλάχτηκε στο Ιστορικό Δελτίων Ζ.
-        </p>
-      ) : (
-        <>
-          <Btn variant="charge" size="lg" disabled={!hasOpenShift(state)} onClick={finalize}>
-            Οριστικοποίηση &amp; Κλείσιμο Βάρδιας
-          </Btn>
-          {!hasOpenShift(state) && (
-            <p className="text-center text-sm text-muted-foreground">
-              Δεν υπάρχουν κινήσεις σε αυτή τη βάρδια.
-            </p>
-          )}
-        </>
-      )}
-    </ZReportModal>
   );
 }

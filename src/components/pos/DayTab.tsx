@@ -4,8 +4,13 @@ import { cn } from "@/lib/utils";
 import {
   PAYMENT_LABEL,
   formatDate,
+  filterShifts,
   formatMoney,
+  formatSigned,
   formatTime,
+  parseAmountText,
+  setVarianceLimit,
+  varianceLimitOf,
   openReceipts,
   lineText,
   receiptLabel,
@@ -13,9 +18,10 @@ import {
   shiftSummary,
   zReportList,
 } from "@/lib/pos/logic";
-import { usePos } from "@/lib/pos/store";
-import { Btn } from "./ui";
-import { CloseShiftModal, ZReportModal } from "./ZReport";
+import { updatePos, usePos } from "@/lib/pos/store";
+import { Btn, Field, inputClass } from "./ui";
+import { CloseShiftModal } from "./Shift";
+import { ZReportModal } from "./ZReport";
 
 const PAY_DOT = { cash: "bg-pay-cash", card: "bg-pay-card", credit: "bg-pay-credit" } as const;
 
@@ -28,6 +34,12 @@ export function DayTab() {
   const [closing, setClosing] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
   const viewed = archive.find((z) => z.id === viewId);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [operator, setOperator] = useState("");
+  const [withVariance, setWithVariance] = useState(false);
+  const shown = filterShifts(archive, { from, to, operator, withVariance });
+  const limit = varianceLimitOf(state);
 
   return (
     <div className="space-y-3">
@@ -59,7 +71,7 @@ export function DayTab() {
       </div>
 
       <Btn variant="highlight" size="lg" className="w-full" onClick={() => setClosing(true)}>
-        <ReceiptText className="size-5" /> Κλείσιμο Βάρδιας (Δελτίο Ζ)
+        <ReceiptText className="size-5" /> Κλείσιμο Βάρδιας
       </Btn>
 
       <h2 className="pt-2 text-lg font-bold">Αποδείξεις βάρδιας</h2>
@@ -90,9 +102,57 @@ export function DayTab() {
         )}
       </ul>
 
-      <h2 className="pt-2 text-lg font-bold">Ιστορικό Δελτίων Ζ</h2>
+      <h2 className="pt-2 text-lg font-bold">Ιστορικό Βαρδιών</h2>
+      <div className="grid grid-cols-2 items-end gap-2 rounded-2xl border border-border bg-card p-3 lg:grid-cols-5">
+        <Field label="Από">
+          <input
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            className={inputClass}
+          />
+        </Field>
+        <Field label="Έως">
+          <input
+            type="date"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            className={inputClass}
+          />
+        </Field>
+        <Field label="Χειριστής">
+          <input
+            value={operator}
+            onChange={(e) => setOperator(e.target.value)}
+            autoComplete="off"
+            className={inputClass}
+          />
+        </Field>
+        <label className="flex h-12 items-center gap-2 font-semibold">
+          <input
+            type="checkbox"
+            checked={withVariance}
+            onChange={(e) => setWithVariance(e.target.checked)}
+            className="size-5"
+          />
+          Με διαφορά
+        </label>
+        <Field label="Όριο ειδοποίησης απόκλισης (€)">
+          <input
+            key={limit}
+            defaultValue={String(limit).replace(".", ",")}
+            inputMode="decimal"
+            onBlur={(e) => {
+              const value = parseAmountText(e.target.value);
+              if (value !== null) updatePos((s) => setVarianceLimit(s, value));
+              else e.target.value = String(limit).replace(".", ",");
+            }}
+            className={inputClass}
+          />
+        </Field>
+      </div>
       <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
-        {[...archive].reverse().map((z) => (
+        {[...shown].reverse().map((z) => (
           <li key={z.id}>
             <button
               type="button"
@@ -100,16 +160,29 @@ export function DayTab() {
               className="flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-accent"
             >
               <span className="w-14 shrink-0 font-bold tabular-nums text-muted-foreground">
-                Ζ #{z.number}
+                #{z.number}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">
                   {formatDate(z.closedAt)} · {formatTime(z.closedAt)}
+                  {z.operator && ` · ${z.operator}`}
                 </span>
                 <span className="block text-sm text-muted-foreground">
                   {z.count} αποδείξεις · Μετρητά {formatMoney(z.cash)} · Κάρτα {formatMoney(z.card)}
                 </span>
               </span>
+              {z.variance !== undefined && (
+                <span
+                  className={cn(
+                    "shrink-0 rounded-md px-2 py-1 text-sm font-bold tabular-nums",
+                    z.variance === 0
+                      ? "bg-muted text-muted-foreground"
+                      : "bg-destructive/10 text-destructive",
+                  )}
+                >
+                  Διαφορά {formatSigned(z.variance)}
+                </span>
+              )}
               <span className="shrink-0 text-lg font-bold tabular-nums">
                 {formatMoney(z.total)}
               </span>
@@ -117,9 +190,11 @@ export function DayTab() {
             </button>
           </li>
         ))}
-        {archive.length === 0 && (
+        {shown.length === 0 && (
           <li className="p-8 text-center text-muted-foreground">
-            Δεν έχει κλείσει ακόμη καμία βάρδια.
+            {archive.length === 0
+              ? "Δεν έχει κλείσει ακόμη καμία βάρδια."
+              : "Καμία βάρδια δεν ταιριάζει με τα φίλτρα."}
           </li>
         )}
       </ul>
@@ -127,7 +202,7 @@ export function DayTab() {
       {closing && <CloseShiftModal onClose={() => setClosing(false)} />}
       {viewed && (
         <ZReportModal
-          title={`Δελτίο Ζ #${viewed.number}`}
+          title={`Κλείσιμο Βάρδιας #${viewed.number}`}
           report={viewed}
           receipts={receiptsOfZ(receipts, viewed)}
           onClose={() => setViewId(null)}

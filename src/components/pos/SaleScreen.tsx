@@ -1,4 +1,5 @@
 import {
+  ArrowUpDown,
   ChevronUp,
   CreditCard,
   Delete,
@@ -30,7 +31,7 @@ import {
   completeSale,
   completeWaste,
   lineText,
-  receiptLabel,
+  lastReceipt,
   toggleRefund,
   findByBarcode,
   formatMoney,
@@ -53,10 +54,21 @@ import { parsePrice } from "@/lib/pos/import";
 import { Btn, Field, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
 import { DeliveryModal, FindProductModal, SideDrawer, StockTakeModal } from "./QuickTools";
 import { TillModal } from "./TillModal";
-import { CloseShiftModal } from "./ZReport";
+import { PastTransactionsModal } from "./PastTransactions";
+import { CloseShiftModal, StartShiftGate } from "./Shift";
 
 type ModalKind =
-  null | "cash" | "parked" | "button" | "till" | "z" | "menu" | "find" | "delivery" | "count";
+  | null
+  | "cash"
+  | "parked"
+  | "button"
+  | "till"
+  | "z"
+  | "menu"
+  | "find"
+  | "delivery"
+  | "count"
+  | "past";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
 const MAX_TILES = 150;
@@ -119,7 +131,10 @@ export function SaleScreen() {
   const [waste, setWaste] = useState(false);
   const [kindMenu, setKindMenu] = useState(false);
   const total = waste ? 0 : cartTotal(state.cart);
-  const last = state.receipts.at(-1);
+  const last = lastReceipt(state);
+  /** The stored shift is known only on the tablet, so the opening form waits for it. */
+  const [live, setLive] = useState(false);
+  useEffect(() => setLive(true), []);
 
   /** While on, tapping a product takes it off the open button instead of selling it. */
   const [removing, setRemoving] = useState(false);
@@ -642,10 +657,18 @@ export function SaleScreen() {
                 {formatMoney(total)}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() => setModal("past")}
+              className="mt-1 flex h-11 w-full items-center justify-between gap-2 rounded-lg border-t border-border px-1 text-xs font-bold tracking-wide text-primary hover:bg-accent active:bg-accent"
+            >
+              <span className="flex items-center gap-1.5">
+                <ArrowUpDown className="size-4" /> ΠΡΟΗΓΟΥΜΕΝΕΣ ΣΥΝ/ΓΕΣ
+              </span>
+              <span className="tabular-nums">{formatMoney(last?.total ?? 0)}</span>
+            </button>
             {last && (
-              <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 border-t border-border pt-1 text-right text-xs font-semibold tabular-nums text-muted-foreground">
-                <dt>ΠΡΟΗΓΟΥΜΕΝΗ ΣΥΝ/ΓΗ ({receiptLabel(last)})</dt>
-                <dd>{formatMoney(last.total)}</dd>
+              <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-right text-xs font-semibold tabular-nums text-muted-foreground">
                 <dt>ΕΛΑΒΑ</dt>
                 <dd>{formatMoney(last.cashGiven ?? last.total)}</dd>
                 <dt>ΡΕΣΤΑ</dt>
@@ -681,6 +704,8 @@ export function SaleScreen() {
         <TillModal onClose={() => setModal(null)} onCloseShift={() => setModal("z")} />
       )}
       {modal === "z" && <CloseShiftModal onClose={() => setModal(null)} />}
+      {modal === "past" && <PastTransactionsModal onClose={() => setModal(null)} />}
+      {live && !state.shift && modal !== "z" && <StartShiftGate />}
       {modal === "menu" && (
         <SideDrawer onClose={() => setModal(null)} onCount={() => setModal("count")} />
       )}
