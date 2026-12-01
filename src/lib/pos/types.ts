@@ -28,6 +28,12 @@ export interface Product {
   stock?: number;
   /** Purchase price per unit, kept to four decimals. */
   cost?: number;
+  /** At this many units or fewer the product counts as low on stock; missing means no alert. */
+  lowStock?: number;
+  /** Units the owner wants on the shelf; used later to propose order quantities. */
+  targetStock?: number;
+  /** Names of the suppliers that bring this product. */
+  suppliers?: string[];
   categoryId: string;
   color: TileColor;
 }

@@ -8,10 +8,10 @@ export const Route = createFileRoute("/admin")({
       {
         name: "description",
         content:
-          "Διαχείριση ταμείου: προϊόντα και εισαγωγή κωδικολογίου, πελάτες βερεσέ και ταμείο ημέρας (Ζ).",
+          "Back Office καταστήματος: προϊόντα, αποθήκη, προμήθειες, λογιστικά και στατιστικά βαρδιών.",
       },
       { property: "og:title", content: "Διαχείριση – ΤΣΙΜΒΡΗΣ ΓΙΩΡΓΟΣ" },
-      { property: "og:description", content: "Προϊόντα, πελάτες βερεσέ και ταμείο ημέρας." },
+      { property: "og:description", content: "Προϊόντα, αποθήκη, προμήθειες, λογιστικά και στατιστικά." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },

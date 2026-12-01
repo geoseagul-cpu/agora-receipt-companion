@@ -21,6 +21,8 @@ import {
   findByBarcode,
   installCatalog,
   stockValue,
+  filterProducts,
+  supplierOptions,
   stockWarning,
   completeSale,
   completeWaste,
@@ -678,5 +680,46 @@ describe("previous transactions", () => {
     ]);
     const busy = { ...s, cart: addToCart([], coffee) };
     expect(() => refundToCart(busy, "r1")).toThrow();
+  });
+});
+
+describe("back-office product list", () => {
+  const base = { price: 1, categoryId: "c1", color: "blue" as const };
+  const list = [
+    { ...base, id: "a", name: "Καφές", barcode: "111", extraBarcodes: ["999"], stock: 10 },
+    {
+      ...base,
+      id: "b",
+      name: "Τσίχλες",
+      barcode: "222",
+      stock: 2,
+      lowStock: 3,
+      suppliers: ["Κύμα"],
+    },
+    { ...base, id: "c", name: "Νερό", barcode: "333", stock: 0, lowStock: 3, categoryId: "c2" },
+  ];
+  const ids = (f: Parameters<typeof filterProducts>[1]) => filterProducts(list, f).map((p) => p.id);
+
+  it("finds a product by part of its name or by any of its barcodes", () => {
+    expect(ids({ text: "καφες" })).toEqual(["a"]);
+    expect(ids({ text: "999" })).toEqual(["a"]);
+  });
+
+  it("splits products into with stock, low stock and without stock", () => {
+    expect(ids({ stock: "in" })).toEqual(["a", "b"]);
+    expect(ids({ stock: "low" })).toEqual(["b"]);
+    expect(ids({ stock: "out" })).toEqual(["c"]);
+  });
+
+  it("filters by category and by supplier together with the rest", () => {
+    expect(ids({ categoryId: "c2" })).toEqual(["c"]);
+    expect(ids({ supplier: "κυμα" })).toEqual(["b"]);
+    expect(ids({ supplier: "Κύμα", stock: "out" })).toEqual([]);
+  });
+
+  it("offers suppliers set on products next to the known ones, each once", () => {
+    const options = supplierOptions({ products: list, parties: ["Κύμα"] } as never);
+    expect(options.filter((n) => n === "Κύμα")).toHaveLength(1);
+    expect(options).toContain("ΑΝΘΥΜΙΑΔΗΣ ΗΛΙΑΣ");
   });
 });

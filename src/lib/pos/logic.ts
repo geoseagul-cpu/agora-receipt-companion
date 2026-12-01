@@ -1040,3 +1040,44 @@ export function refundToCart(state: PosState, receiptId: string): PosState {
   }
   return { ...state, cart: lines.map((l) => ({ ...l, refund: true })) };
 }
+
+export type StockFilter = "all" | "in" | "low" | "out";
+
+/** Still on the shelf, but at or under the alert level the owner set for it. */
+export const isLowStock = (p: Product) =>
+  p.lowStock !== undefined && stockOf(p) > 0 && stockOf(p) <= p.lowStock;
+
+export const matchesStock = (p: Product, filter: StockFilter) =>
+  filter === "in"
+    ? stockOf(p) > 0
+    : filter === "low"
+      ? isLowStock(p)
+      : filter === "out"
+        ? stockOf(p) <= 0
+        : true;
+
+export interface ProductFilter {
+  /** Part of the name, or part of any of the product's barcodes. */
+  text?: string;
+  categoryId?: string;
+  supplier?: string;
+  stock?: StockFilter;
+}
+
+/** The back-office product list: every given condition must hold. */
+export function filterProducts(products: Product[], f: ProductFilter): Product[] {
+  const q = normalizeText(f.text ?? "");
+  const code = (f.text ?? "").trim();
+  const supplier = normalizeText(f.supplier ?? "");
+  return products.filter(
+    (p) =>
+      matchesStock(p, f.stock ?? "all") &&
+      (!f.categoryId || p.categoryId === f.categoryId) &&
+      (!supplier || (p.suppliers ?? []).some((name) => normalizeText(name) === supplier)) &&
+      (!q || normalizeText(p.name).includes(q) || productBarcodes(p).some((c) => c.includes(code))),
+  );
+}
+
+/** Supplier names to pick from: the known ones, those typed at the till and those set on products. */
+export const supplierOptions = (state: PosState): string[] =>
+  state.products.flatMap((p) => p.suppliers ?? []).reduce(rememberParty, partyOptions(state));

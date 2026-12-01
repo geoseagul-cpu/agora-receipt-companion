@@ -1,26 +1,41 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Lock } from "lucide-react";
+import { ArrowLeft, Hammer, Lock } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { SHOP_NAME, checkPin } from "@/lib/pos/logic";
-import { CustomersTab } from "./CustomersTab";
 import { DayTab } from "./DayTab";
 import { ProductsTab } from "./ProductsTab";
 import { NumPad } from "./ui";
 
-const TABS = [
+const SECTIONS = [
   { id: "products", label: "Προϊόντα" },
-  { id: "customers", label: "Πελάτες (Βερεσέ)" },
-  { id: "day", label: "Βάρδιες" },
+  { id: "stock", label: "Αποθήκη" },
+  { id: "supply", label: "Προμήθειες" },
+  { id: "accounting", label: "Λογιστικά" },
+  { id: "stats", label: "Στατιστικά" },
 ] as const;
-type TabId = (typeof TABS)[number]["id"];
+type SectionId = (typeof SECTIONS)[number]["id"];
+
+/** Screens of the sections that are not built yet, so the owner sees what each one will hold. */
+const COMING: Record<Exclude<SectionId, "products" | "stats">, string[]> = {
+  stock: ["Απογραφές", "Απόθεμα καταστήματος ανά κατηγορία"],
+  supply: [
+    "Παραγγελία",
+    "Παραλαβή",
+    "Πιστωτικά τιμολόγια",
+    "Προμηθευτές",
+    "Όλες οι παραγγελίες",
+    "Ολοκληρωμένες παραλαβές",
+  ],
+  accounting: ["Όλα τα παραστατικά", "Λογαριασμοί (πάροχοι εξόδων)"],
+};
 
 const backLink =
   "inline-flex h-12 shrink-0 items-center gap-2 rounded-xl border border-panel-border bg-panel-raised px-4 font-semibold text-panel-foreground hover:bg-panel-border";
 
 export function AdminScreen() {
   const [unlocked, setUnlocked] = useState(false);
-  const [tab, setTab] = useState<TabId>("products");
+  const [section, setSection] = useState<SectionId>("products");
 
   if (!unlocked) return <PinGate onUnlock={() => setUnlocked(true)} />;
 
@@ -28,21 +43,25 @@ export function AdminScreen() {
     <div className="flex min-h-dvh flex-col bg-background">
       <header className="flex flex-wrap items-center gap-3 border-b border-panel-border bg-panel px-3 py-3 text-panel-foreground">
         <Link to="/" className={backLink}>
-          <ArrowLeft className="size-5" /> Πώληση
+          <ArrowLeft className="size-5" /> Ταμείο
         </Link>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-lg font-extrabold">Διαχείριση</p>
-          <p className="truncate text-xs text-panel-muted">{SHOP_NAME}</p>
+          <p className="truncate text-lg font-extrabold">{SHOP_NAME}</p>
+          <p className="truncate text-xs text-panel-muted">Back Office</p>
         </div>
-        <nav className="flex w-full gap-2 overflow-x-auto md:w-auto [scrollbar-width:none]">
-          {TABS.map((t) => (
+        <nav
+          aria-label="Ενότητες"
+          className="flex w-full gap-2 overflow-x-auto lg:w-auto [scrollbar-width:none]"
+        >
+          {SECTIONS.map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              aria-current={section === t.id ? "page" : undefined}
+              onClick={() => setSection(t.id)}
               className={cn(
-                "h-12 shrink-0 rounded-xl px-4 font-semibold transition",
-                tab === t.id
+                "h-12 shrink-0 rounded-xl px-4 font-semibold uppercase tracking-wide transition",
+                section === t.id
                   ? "bg-highlight text-highlight-foreground"
                   : "bg-panel-raised text-panel-foreground hover:bg-panel-border",
               )}
@@ -52,10 +71,32 @@ export function AdminScreen() {
           ))}
         </nav>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 p-3 md:p-5">
-        {tab === "products" && <ProductsTab />}
-        {tab === "customers" && <CustomersTab />}
-        {tab === "day" && <DayTab />}
+      <main className="mx-auto w-full max-w-7xl flex-1 p-3 md:p-5">
+        {section === "products" && <ProductsTab />}
+        {section === "stats" && (
+          <>
+            <h1 className="mb-3 text-xl font-extrabold">Προσωπικού · Βάρδιες</h1>
+            <DayTab />
+          </>
+        )}
+        {section !== "products" && section !== "stats" && (
+          <div className="rounded-2xl border border-border bg-card p-8 text-center">
+            <Hammer className="mx-auto size-8 text-muted-foreground" />
+            <h1 className="mt-2 text-xl font-extrabold">
+              {SECTIONS.find((s) => s.id === section)?.label}
+            </h1>
+            <p className="mt-1 text-muted-foreground">
+              Η ενότητα ετοιμάζεται στα επόμενα βήματα. Θα περιέχει:
+            </p>
+            <ul className="mt-3 flex flex-wrap justify-center gap-2">
+              {COMING[section].map((name) => (
+                <li key={name} className="rounded-xl bg-muted px-3 py-2 text-sm font-semibold">
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </main>
     </div>
   );
