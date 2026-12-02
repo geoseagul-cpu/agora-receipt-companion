@@ -23,6 +23,11 @@ import {
   stockValue,
   filterProducts,
   supplierOptions,
+  stockByCategory,
+  stockMargin,
+  stockReportToCsv,
+  stockTakeToCsv,
+  stockTakeList,
   stockWarning,
   completeSale,
   completeWaste,
@@ -721,5 +726,66 @@ describe("back-office product list", () => {
     const options = supplierOptions({ products: list, parties: ["Κύμα"] } as never);
     expect(options.filter((n) => n === "Κύμα")).toHaveLength(1);
     expect(options).toContain("ΑΝΘΥΜΙΑΔΗΣ ΗΛΙΑΣ");
+  });
+});
+
+describe("warehouse", () => {
+  const state = (): PosState => ({
+    ...base(),
+    categories: [
+      { id: "c", name: "Ροφήματα" },
+      { id: "t", name: "Αναψυκτικά" },
+    ],
+    products: [
+      { ...cola, categoryId: "t", stock: 10, cost: 0.8 },
+      { ...cola, id: "p3", name: "Fanta", barcode: "333", categoryId: "t", stock: -4, cost: 0.7 },
+      { ...coffee, stock: 2, cost: 1 },
+      { ...coffee, id: "p4", name: "Τσίχλα", categoryId: "x", stock: 1 },
+    ],
+  });
+
+  it("adds up pieces, purchase value and retail value per category, by name", () => {
+    const { rows, total } = stockByCategory(state());
+    expect(rows).toEqual([
+      { name: "Αναψυκτικά", units: 10, cost: 8, retail: 15 },
+      { name: "Ροφήματα", units: 2, cost: 2, retail: 4.4 },
+      { name: "Χωρίς κατηγορία", units: 1, cost: 0, retail: 2.2 },
+    ]);
+    expect(total).toEqual({ name: "Σύνολο", units: 13, cost: 10, retail: 21.6 });
+  });
+
+  it("the expected gross profit is retail value minus purchase value", () => {
+    expect(stockMargin(stockByCategory(state()).total)).toEqual({ profit: 11.6, percent: 53.7 });
+    expect(stockMargin({ name: "", units: 0, cost: 0, retail: 0 })).toEqual({
+      profit: 0,
+      percent: 0,
+    });
+  });
+
+  it("exports the stock per category for Greek Excel", () => {
+    const csv = stockReportToCsv(stockByCategory(state()), "2026-12-02T08:00:00.000Z");
+    expect(csv.startsWith("\uFEFFΑΠΟΘΕΜΑ ΚΑΤΑΣΤΗΜΑΤΟΣ;")).toBe(true);
+    expect(csv).toContain("Αναψυκτικά;10;8,00;15,00");
+    expect(csv).toContain("ΣΥΝΟΛΟ;13;10,00;21,60");
+  });
+
+  it("a stock take remembers who counted and lists every product with its difference", () => {
+    const open = openShift(
+      { ...state(), stockTakes: [] },
+      { operator: "Γιώργος", float: 0 },
+      { id: "s1", now: "2026-12-01T06:00:00.000Z" },
+    );
+    let s = countStock(
+      open,
+      { sessionId: "t1", productId: "p1", counted: 7 },
+      "2026-12-01T07:00:00.000Z",
+    );
+    s = countStock(s, { sessionId: "t2", productId: "p2", counted: 5 }, "2026-12-01T09:00:00.000Z");
+    expect(stockTakeList(s).map((t) => t.id)).toEqual(["t2", "t1"]);
+    const first = stockTakeList(s)[1]!;
+    expect(first.operator).toBe("Γιώργος");
+    const csv = stockTakeToCsv(first, s.products);
+    expect(csv).toContain("Χειριστής;Γιώργος");
+    expect(csv).toContain("Cola;111;10;7;-3");
   });
 });

@@ -172,6 +172,8 @@ export interface StockTake {
   id: string;
   startedAt: string;
   finishedAt: string;
+  /** Who was on shift when the count started; missing on counts made with no open shift. */
+  operator?: string;
   lines: StockTakeLine[];
 }
 

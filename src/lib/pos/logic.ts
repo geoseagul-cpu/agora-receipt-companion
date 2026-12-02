@@ -854,6 +854,7 @@ export function countStock(
     id: input.sessionId,
     startedAt: now,
     finishedAt: now,
+    ...(state.shift ? { operator: state.shift.operator } : {}),
     lines: [],
   };
   // Counted again in the same round: the stock from before the round started is kept.
@@ -1081,3 +1082,109 @@ export function filterProducts(products: Product[], f: ProductFilter): Product[]
 /** Supplier names to pick from: the known ones, those typed at the till and those set on products. */
 export const supplierOptions = (state: PosState): string[] =>
   state.products.flatMap((p) => p.suppliers ?? []).reduce(rememberParty, partyOptions(state));
+
+export interface StockRow {
+  name: string;
+  /** Pieces on hand, what they cost to buy and what they sell for. */
+  units: number;
+  cost: number;
+  retail: number;
+}
+
+/**
+ * Goods on hand per category, by name, with the shop total. A product with negative
+ * stock counts as none, as in `stockValue`.
+ */
+export function stockByCategory(state: Pick<PosState, "products" | "categories">): {
+  rows: StockRow[];
+  total: StockRow;
+} {
+  const names = new Map(state.categories.map((c) => [c.id, c.name]));
+  const groups = new Map<string, StockRow>();
+  const total: StockRow = { name: "Σύνολο", units: 0, cost: 0, retail: 0 };
+  for (const p of state.products) {
+    const name = names.get(p.categoryId) ?? "Χωρίς κατηγορία";
+    const row = groups.get(name) ?? { name, units: 0, cost: 0, retail: 0 };
+    const units = Math.max(stockOf(p), 0);
+    for (const sum of [row, total]) {
+      sum.units += units;
+      sum.cost += units * (p.cost ?? 0);
+      sum.retail += units * p.price;
+    }
+    groups.set(name, row);
+  }
+  const rounded = (r: StockRow): StockRow => ({
+    ...r,
+    cost: round2(r.cost),
+    retail: round2(r.retail),
+  });
+  return {
+    rows: [...groups.values()].map(rounded).sort((a, b) => a.name.localeCompare(b.name, "el")),
+    total: rounded(total),
+  };
+}
+
+/** What the stock would leave if all of it sold: in euros and as a share of the retail value. */
+export function stockMargin(total: StockRow): { profit: number; percent: number } {
+  const profit = round2(total.retail - total.cost);
+  return { profit, percent: total.retail > 0 ? round2((profit / total.retail) * 100) : 0 };
+}
+
+const csvText = (rows: (string | number)[][]) =>
+  "\uFEFF" + rows.map((row) => row.map(csvCell).join(";")).join("\r\n");
+
+const formatPercent = (n: number) => `${moneyFormat.format(n)}%`;
+
+/** The stock per category for the accountant, in the same file format as the Z report. */
+export function stockReportToCsv(
+  report: { rows: StockRow[]; total: StockRow },
+  now: string,
+): string {
+  const margin = stockMargin(report.total);
+  const line = (r: StockRow, name = r.name) => [name, String(r.units), r.cost, r.retail];
+  return csvText([
+    ["ΑΠΟΘΕΜΑ ΚΑΤΑΣΤΗΜΑΤΟΣ", SHOP_NAME],
+    ["Ημερομηνία", `${formatDate(now)} ${formatTime(now)}`],
+    [],
+    ["Κατηγορία", "Στοκ (τεμάχια)", "Αξία αγοράς", "Αξία λιανικής"],
+    ...report.rows.map((r) => line(r)),
+    line(report.total, "ΣΥΝΟΛΟ"),
+    [],
+    ["Αναμενόμενο μικτό κέρδος", margin.profit],
+    ["Ποσοστό επί της λιανικής", formatPercent(margin.percent)],
+  ]);
+}
+
+/** Counted products and pieces of one stock take. */
+export const stockTakeTotals = (take: StockTake) => ({
+  items: take.lines.length,
+  pieces: take.lines.reduce((sum, l) => sum + l.after, 0),
+});
+
+export const formatSignedCount = (n: number) => `${n > 0 ? "+" : ""}${n}`;
+
+/** Stock takes with the newest first. */
+export const stockTakeList = (state: PosState): StockTake[] =>
+  [...state.stockTakes].sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+
+/** One stock take line by line; barcodes come from the products as they are now. */
+export function stockTakeToCsv(take: StockTake, products: Product[]): string {
+  const barcode = new Map(products.map((p) => [p.id, p.barcode]));
+  const totals = stockTakeTotals(take);
+  return csvText([
+    ["ΑΠΟΓΡΑΦΗ", SHOP_NAME],
+    ["Ημερομηνία", `${formatDate(take.finishedAt)} ${formatTime(take.finishedAt)}`],
+    ...(take.operator ? [["Χειριστής", take.operator]] : []),
+    ["Είδη", String(totals.items)],
+    ["Τεμάχια", String(totals.pieces)],
+    [],
+    ["Προϊόν", "Barcode", "Προηγούμενο στοκ", "Καταμέτρηση", "Διαφορά"],
+    ...take.lines.map((l) => [
+      l.name,
+      barcode.get(l.productId) ?? "",
+      String(l.before),
+      String(l.after),
+      formatSignedCount(l.after - l.before),
+    ]),
+  ]);
+}
