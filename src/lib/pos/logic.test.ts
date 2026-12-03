@@ -398,6 +398,9 @@ describe("bottom-row buttons", () => {
     parties: [],
     deliveries: [],
     stockTakes: [],
+    suppliers: [],
+    orders: [],
+    supplyDocs: [],
     nextNumber: 1,
     quickGroups: defaultQuickGroups(),
   };
@@ -453,6 +456,9 @@ describe("returns and shop consumption", () => {
     parties: [],
     deliveries: [],
     stockTakes: [],
+    suppliers: [],
+    orders: [],
+    supplyDocs: [],
     nextNumber: 1,
     quickGroups: defaultQuickGroups(),
   };
