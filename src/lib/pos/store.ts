@@ -17,6 +17,9 @@ const EMPTY: PosState = {
   parties: [],
   deliveries: [],
   stockTakes: [],
+  suppliers: [],
+  orders: [],
+  supplyDocs: [],
   nextNumber: 1,
   quickGroups: defaultQuickGroups(),
 };

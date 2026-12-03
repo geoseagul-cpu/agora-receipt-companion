@@ -157,6 +157,108 @@ export interface Delivery {
   note?: string;
   /** Cash handed to the supplier from the drawer for this delivery; zero when nothing was paid. */
   paid: number;
+  /** Who was on shift when it was noted. */
+  operator?: string;
+}
+
+/** A product a supplier brings, with what he charges for it. */
+export interface SupplierLink {
+  productId: string;
+  /** The supplier's own code for the product; empty when unknown. */
+  code: string;
+  /** Purchase price per unit without VAT, and the standing discount in percent. */
+  cost: number;
+  discount: number;
+}
+
+/** A supplier's profile; text fields are empty when not filled in. */
+export interface Supplier {
+  id: string;
+  name: string;
+  active: boolean;
+  code: string;
+  address: string;
+  city: string;
+  zip: string;
+  profession: string;
+  afm: string;
+  doy: string;
+  contact: string;
+  email: string;
+  phone: string;
+  mobile: string;
+  products: SupplierLink[];
+}
+
+export interface OrderLine {
+  productId: string;
+  name: string;
+  /** Purchase price per unit without VAT. */
+  cost: number;
+  qty: number;
+}
+
+/**
+ * An order to a supplier. A draft is a standing list the owner reuses; executing it
+ * makes a separate executed order, which becomes received when its goods are entered.
+ */
+export interface PurchaseOrder {
+  id: string;
+  createdAt: string;
+  /** Order day, YYYY-MM-DD. */
+  date: string;
+  supplier: string;
+  status: "draft" | "executed" | "received";
+  lines: OrderLine[];
+  total: number;
+  operator?: string;
+  note?: string;
+}
+
+export interface SupplyLine {
+  productId: string;
+  name: string;
+  /** Purchase price per unit without VAT, before the line discount (percent). */
+  cost: number;
+  qty: number;
+  discount: number;
+  /** VAT percent, and the selling price with VAT. */
+  vat: number;
+  price: number;
+}
+
+export type SupplyDocKind = "receipt" | "credit";
+export type SupplyDocType = "invoice" | "note" | "credit";
+
+/** Goods received from a supplier with their invoice, or a credit invoice from him. */
+export interface SupplyDoc {
+  id: string;
+  kind: SupplyDocKind;
+  /** A draft changes nothing: no stock, no supplier balance. */
+  status: "draft" | "done";
+  createdAt: string;
+  /** Day written on the document, YYYY-MM-DD. */
+  date: string;
+  supplier: string;
+  docType: SupplyDocType;
+  docNumber: string;
+  lines: SupplyLine[];
+  net: number;
+  lineDiscount: number;
+  /** Extra discount on the whole document, in euros. */
+  discount: number;
+  vat: number;
+  /** What the document is worth; may be typed by hand when the paper differs by cents. */
+  total: number;
+  note?: string;
+  operator?: string;
+  /** The executed order these goods answer. */
+  orderId?: string;
+  /** Cash paid from the drawer when the goods were entered. */
+  paid?: number;
+  /** Credit invoices only: whether the returned pieces left the stock with it. */
+  changeStock?: boolean;
+  voidedAt?: string;
 }
 
 export interface StockTakeLine {
@@ -200,6 +302,9 @@ export interface PosState {
   parties: string[];
   deliveries: Delivery[];
   stockTakes: StockTake[];
+  suppliers: Supplier[];
+  orders: PurchaseOrder[];
+  supplyDocs: SupplyDoc[];
   nextNumber: number;
   /** Missing while no shift is open. */
   shift?: Shift;

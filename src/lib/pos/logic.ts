@@ -482,6 +482,15 @@ export function dayKey(iso: string): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
+export type Period = "day" | "week" | "month";
+
+/** Today, the last 7 days or the last 30 days, as day keys with both ends included. */
+export function periodRange(period: Period, now: string): { from: string; to: string } {
+  const start = new Date(now);
+  start.setDate(start.getDate() - (period === "day" ? 0 : period === "week" ? 6 : 29));
+  return { from: dayKey(start.toISOString()), to: dayKey(now) };
+}
+
 export interface ShiftFilter {
   from?: string;
   to?: string;
@@ -817,6 +826,7 @@ export function receiveDelivery(
     paid,
     ...(docNumber ? { docNumber } : {}),
     ...(note ? { note } : {}),
+    ...(state.shift ? { operator: state.shift.operator } : {}),
   };
   const reason = ["Παραλαβή", docNumber && `παρ. ${docNumber}`, note].filter(Boolean).join(" · ");
   const next =
@@ -1079,9 +1089,12 @@ export function filterProducts(products: Product[], f: ProductFilter): Product[]
   );
 }
 
-/** Supplier names to pick from: the known ones, those typed at the till and those set on products. */
+/** Supplier names to pick from: the known ones, those typed at the till, active profiles and those set on products. */
 export const supplierOptions = (state: PosState): string[] =>
-  state.products.flatMap((p) => p.suppliers ?? []).reduce(rememberParty, partyOptions(state));
+  [
+    ...state.suppliers.filter((x) => x.active).map((x) => x.name),
+    ...state.products.flatMap((p) => p.suppliers ?? []),
+  ].reduce(rememberParty, partyOptions(state));
 
 export interface StockRow {
   name: string;
@@ -1130,7 +1143,7 @@ export function stockMargin(total: StockRow): { profit: number; percent: number 
   return { profit, percent: total.retail > 0 ? round2((profit / total.retail) * 100) : 0 };
 }
 
-const csvText = (rows: (string | number)[][]) =>
+export const csvText = (rows: (string | number)[][]) =>
   "\uFEFF" + rows.map((row) => row.map(csvCell).join(";")).join("\r\n");
 
 const formatPercent = (n: number) => `${moneyFormat.format(n)}%`;
