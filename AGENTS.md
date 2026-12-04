@@ -31,6 +31,9 @@ use the editor.
 
 ## Project rules
 
+- Procurement screens live under `components/pos/supplies`, share navigation intents, and call pure rules from `lib/pos/supply.ts` through `updatePos`; CSV helpers also live there. Why: importing the supplied UI preserves offline state and independently tested procurement rules.
+- A receipt matched to Quick Receive cannot initiate another drawer payment; enforce this in `saveSupplyDoc` and disable the UI action. Why: completing invoice details must never charge the same invoice twice.
+
 - POS business rules live as pure functions in `src/lib/pos/logic.ts` (state in, state out) and are covered by `logic.test.ts`; components only call them through `updatePos`. Why: rules stay testable without a browser.
 - All app data is one object persisted to localStorage by `src/lib/pos/store.ts` and read with `usePos()` (useSyncExternalStore with an empty server snapshot). Why: offline use and no hydration mismatch.
 - Tile and payment colors are design tokens in `src/styles.css`; components map a stored color key to a static class. Why: Tailwind cannot see dynamic class names.

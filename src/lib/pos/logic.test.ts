@@ -732,7 +732,7 @@ describe("back-office product list", () => {
   });
 
   it("offers suppliers set on products next to the known ones, each once", () => {
-    const options = supplierOptions({ products: list, parties: ["Κύμα"] } as never);
+    const options = supplierOptions({ products: list, parties: ["Κύμα"], suppliers: [] } as never);
     expect(options.filter((n) => n === "Κύμα")).toHaveLength(1);
     expect(options).toContain("ΑΝΘΥΜΙΑΔΗΣ ΗΛΙΑΣ");
   });

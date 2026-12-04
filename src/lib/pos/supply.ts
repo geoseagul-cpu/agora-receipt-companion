@@ -309,6 +309,11 @@ export function saveSupplyDoc(
   const supplier = input.supplier.trim();
   if (!supplier) throw new Error("Διαλέξτε προμηθευτή.");
   const docNumber = input.docNumber.trim();
+  if (mode === "paid" && quickPaymentFor(state, supplier, docNumber)) {
+    throw new Error(
+      "Το παραστατικό έχει ήδη πληρωθεί από το ταμείο. Επιλέξτε παραλαβή χωρίς πληρωμή.",
+    );
+  }
   const lines = input.lines.filter((l) => l.qty > 0);
   const draft = state.supplyDocs.find((d) => d.id === input.id && d.status === "draft");
   if (mode !== "draft") {
@@ -598,7 +603,11 @@ const suggestedQty = (p: Product) =>
  * Lines to put on a new order: a draft with its own quantities at today's prices, the
  * supplier's products, a category, or everything at or under its low-stock level.
  */
-export function orderLinesFrom(state: PosState, supplier: string, source: OrderSource): OrderLine[] {
+export function orderLinesFrom(
+  state: PosState,
+  supplier: string,
+  source: OrderSource,
+): OrderLine[] {
   const line = (p: Product, qty: number): OrderLine => ({
     productId: p.id,
     name: p.name,
@@ -719,7 +728,10 @@ export function ordersToCsv(orders: PurchaseOrder[]): string {
 }
 
 /** One order line by line, to hand to the supplier. */
-export function orderToCsv(order: Pick<PurchaseOrder, "supplier" | "date" | "lines">, products: Product[]): string {
+export function orderToCsv(
+  order: Pick<PurchaseOrder, "supplier" | "date" | "lines">,
+  products: Product[],
+): string {
   const barcode = new Map(products.map((p) => [p.id, p.barcode]));
   const totals = orderTotals(order.lines);
   return csvText([

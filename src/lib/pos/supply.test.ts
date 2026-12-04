@@ -106,7 +106,12 @@ describe("supply documents", () => {
   });
 
   it("received goods enter the stock and the purchase price becomes the weighted average", () => {
-    const s = saveSupplyDoc(base(), invoice({ lines: [line({ cost: 4.3, qty: 10 })] }), at("d1"), "done");
+    const s = saveSupplyDoc(
+      base(),
+      invoice({ lines: [line({ cost: 4.3, qty: 10 })] }),
+      at("d1"),
+      "done",
+    );
     const p = s.products.find((x) => x.id === "t1");
     expect(p?.stock).toBe(15);
     expect(p?.cost).toBe(4.2); // (5 × 4,00 + 10 × 4,30) / 15
@@ -127,6 +132,17 @@ describe("supply documents", () => {
     let s = receiveDelivery(base(), { supplier: SUP, docNumber: "A100", paid: 100 }, at("q1", 9));
     s = saveSupplyDoc(s, invoice({ total: 104 }), at("d1"), "done");
     expect(supplierBalance(s, SUP)).toBe(4);
+  });
+
+  it("never charges a Quick Receive invoice twice, even with differently cased supplier and invoice", () => {
+    const s = receiveDelivery(base(), { supplier: SUP, docNumber: "A100", paid: 100 }, at("q1", 9));
+    expect(() =>
+      saveSupplyDoc(s, invoice({ supplier: "καρελια", docNumber: " a100 " }), at("d1"), "paid"),
+    ).toThrow("ήδη πληρωθεί");
+    expect(drawerPayments(s)).toBe(100);
+    const done = saveSupplyDoc(s, invoice(), at("d1"), "done");
+    expect(drawerPayments(done)).toBe(100);
+    expect(supplierBalance(done, SUP)).toBe(0);
   });
 
   it("a credit invoice entered first is taken off what is paid at the till", () => {

@@ -6,6 +6,7 @@ import { SHOP_NAME, checkPin } from "@/lib/pos/logic";
 import { DayTab } from "./DayTab";
 import { ProductsTab } from "./ProductsTab";
 import { StockTab } from "./StockTab";
+import { SuppliesTab } from "./SuppliesTab";
 import { NumPad } from "./ui";
 
 const SECTIONS = [
@@ -18,15 +19,7 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]["id"];
 
 /** Screens of the sections that are not built yet, so the owner sees what each one will hold. */
-const COMING: Record<Exclude<SectionId, "products" | "stock" | "stats">, string[]> = {
-  supply: [
-    "Παραγγελία",
-    "Παραλαβή",
-    "Πιστωτικά τιμολόγια",
-    "Προμηθευτές",
-    "Όλες οι παραγγελίες",
-    "Ολοκληρωμένες παραλαβές",
-  ],
+const COMING: Record<"accounting", string[]> = {
   accounting: ["Όλα τα παραστατικά", "Λογαριασμοί (πάροχοι εξόδων)"],
 };
 
@@ -74,13 +67,14 @@ export function AdminScreen() {
       <main className="mx-auto w-full max-w-7xl flex-1 p-3 md:p-5">
         {section === "products" && <ProductsTab />}
         {section === "stock" && <StockTab />}
+        {section === "supply" && <SuppliesTab />}
         {section === "stats" && (
           <>
             <h1 className="mb-3 text-xl font-extrabold">Προσωπικού · Βάρδιες</h1>
             <DayTab />
           </>
         )}
-        {(section === "supply" || section === "accounting") && (
+        {section === "accounting" && (
           <div className="rounded-2xl border border-border bg-card p-8 text-center">
             <Hammer className="mx-auto size-8 text-muted-foreground" />
             <h1 className="mt-2 text-xl font-extrabold">
