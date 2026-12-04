@@ -6,7 +6,8 @@ import { SHOP_NAME, checkPin } from "@/lib/pos/logic";
 import { DayTab } from "./DayTab";
 import { ProductsTab } from "./ProductsTab";
 import { StockTab } from "./StockTab";
-import { SuppliesTab } from "./SuppliesTab";
+import { SuppliesTab } from "./SuppliesTab";tsx
+import { DocumentsView } from "./accounting/DocumentsView";
 import { NumPad } from "./ui";
 
 const SECTIONS = [
@@ -74,8 +75,9 @@ export function AdminScreen() {
             <DayTab />
           </>
         )}
-        {section === "accounting" && (
-          <div className="rounded-2xl border border-border bg-card p-8 text-center">
+             {section === "accounting" && <DocumentsView />}
+
+      
             <Hammer className="mx-auto size-8 text-muted-foreground" />
             <h1 className="mt-2 text-xl font-extrabold">
               {SECTIONS.find((s) => s.id === section)?.label}
