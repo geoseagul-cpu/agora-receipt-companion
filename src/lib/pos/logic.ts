@@ -47,7 +47,7 @@ export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
 
 /** Lowercase and strip Greek accents so "καφες" finds "Καφές". */
 export const normalizeText = (s: string) =>
-  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()replace.(/ς/g, "σ").trim();
 
 /** A returned line counts against the receipt. */
 const signedQty = (line: CartLine) => (line.refund ? -line.qty : line.qty);
