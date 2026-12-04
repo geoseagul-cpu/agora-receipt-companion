@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Hammer, Lock } from "lucide-react";
+import { ArrowLeft, Lock } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { SHOP_NAME, checkPin } from "@/lib/pos/logic";
 import { DayTab } from "./DayTab";
 import { ProductsTab } from "./ProductsTab";
 import { StockTab } from "./StockTab";
-import { SuppliesTab } from "./SuppliesTab";tsx
+import { SuppliesTab } from "./SuppliesTab";
 import { DocumentsView } from "./accounting/DocumentsView";
 import { NumPad } from "./ui";
 
@@ -18,11 +18,6 @@ const SECTIONS = [
   { id: "stats", label: "Στατιστικά" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
-
-/** Screens of the sections that are not built yet, so the owner sees what each one will hold. */
-const COMING: Record<"accounting", string[]> = {
-  accounting: ["Όλα τα παραστατικά", "Λογαριασμοί (πάροχοι εξόδων)"],
-};
 
 const backLink =
   "inline-flex h-12 shrink-0 items-center gap-2 rounded-xl border border-panel-border bg-panel-raised px-4 font-semibold text-panel-foreground hover:bg-panel-border";
@@ -49,3 +44,85 @@ export function AdminScreen() {
         >
           {SECTIONS.map((t) => (
             <button
+              key={t.id}
+              type="button"
+              aria-current={section === t.id ? "page" : undefined}
+              onClick={() => setSection(t.id)}
+              className={cn(
+                "h-12 shrink-0 rounded-xl px-4 font-semibold uppercase tracking-wide transition",
+                section === t.id
+                  ? "bg-highlight text-highlight-foreground"
+                  : "bg-panel-raised text-panel-foreground hover:bg-panel-border",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      <main className="mx-auto w-full max-w-7xl flex-1 p-3 md:p-5">
+        {section === "products" && <ProductsTab />}
+        {section === "stock" && <StockTab />}
+        {section === "supply" && <SuppliesTab />}
+        {section === "accounting" && <DocumentsView />}
+        {section === "stats" && (
+          <>
+            <h1 className="mb-3 text-xl font-extrabold">Προσωπικού · Βάρδιες</h1>
+            <DayTab />
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function PinGate({ onUnlock }: { onUnlock: () => void }) {
+  const [pin, setPin] = useState("");
+  const [wrong, setWrong] = useState(false);
+
+  const press = (key: string) => {
+    const next = (pin + key).slice(0, 4);
+    setWrong(false);
+    if (next.length < 4) return setPin(next);
+    if (checkPin(next)) return onUnlock();
+    setWrong(true);
+    setPin("");
+  };
+
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-background p-4">
+      <div className="w-full max-w-xs rounded-2xl bg-card p-5 text-card-foreground shadow-2xl">
+        <div className="flex flex-col items-center gap-1 text-center">
+          <Lock className="size-7 text-muted-foreground" />
+          <h1 className="text-xl font-extrabold">Διαχείριση</h1>
+          <p
+            className={cn(
+              "text-sm",
+              wrong ? "font-semibold text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {wrong ? "Λάθος PIN. Δοκιμάστε ξανά." : "Πληκτρολογήστε το PIN"}
+          </p>
+        </div>
+        <div className="my-4 flex justify-center gap-3" aria-label={`${pin.length} από 4 ψηφία`}>
+          {[0, 1, 2, 3].map((i) => (
+            <span
+              key={i}
+              className={cn(
+                "size-4 rounded-full border-2 border-primary",
+                i < pin.length && "bg-primary",
+              )}
+            />
+          ))}
+        </div>
+        <NumPad decimal={false} onKey={press} onBackspace={() => setPin((p) => p.slice(0, -1))} />
+        <Link
+          to="/"
+          className="mt-4 flex h-12 items-center justify-center rounded-xl font-semibold text-muted-foreground hover:bg-accent"
+        >
+          Πίσω στην πώληση
+        </Link>
+      </div>
+    </div>
+  );
+}
