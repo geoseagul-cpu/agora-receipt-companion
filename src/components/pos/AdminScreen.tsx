@@ -7,14 +7,14 @@ import { DayTab } from "./DayTab";
 import { ProductsTab } from "./ProductsTab";
 import { StockTab } from "./StockTab";
 import { SuppliesTab } from "./SuppliesTab";
-import { DocumentsView } from "./supplies/accounting/DocumentsView";
+
 import { NumPad } from "./ui";
 
 const SECTIONS = [
   { id: "products", label: "Προϊόντα" },
   { id: "stock", label: "Αποθήκη" },
   { id: "supply", label: "Προμήθειες" },
-  { id: "accounting", label: "Λογιστικά" },
+
   { id: "stats", label: "Στατιστικά" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -64,7 +64,7 @@ export function AdminScreen() {
         {section === "products" && <ProductsTab />}
         {section === "stock" && <StockTab />}
         {section === "supply" && <SuppliesTab />}
-        {section === "accounting" && <DocumentsView />}
+
         {section === "stats" && (
           <>
             <h1 className="mb-3 text-xl font-extrabold">Προσωπικού · Βάρδιες</h1>
