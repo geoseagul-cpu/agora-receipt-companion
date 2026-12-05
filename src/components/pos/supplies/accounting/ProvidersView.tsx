@@ -54,6 +54,16 @@ const EMPTY_FORM: ProviderFormState = {
 const INTALE_PROVIDER_INFO =
   "ⓘ Πραγματοποιώντας μία πληρωμή στον πάροχο, δηλώνετε ένα έξοδο το οποίο βοηθά στην εμφάνιση σωστών οικονομικών στατιστικών. Τα έξοδα εμφανίζονται στα οικονομικά στατιστικά στο διάγραμμα ανάλυσης κινήσεων καταστήματος, όπως επίσης και στα σύνολα και τους μέσους όρους εισροών - εκροών. Όλες οι πληρωμές εμφανίζονται στα Λογιστικά > Όλα τα παραστατικά.";
 
+function exportTableCsv(filename: string, headers: string[], rows: string[][]) {
+  const csv =
+    "\uFEFF" +
+    [
+      headers.join(";"),
+      ...rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")),
+    ].join("\r\n");
+  downloadCsv(filename, csv);
+}
+
 export function ProvidersView() {
   const state = usePos();
 
@@ -335,7 +345,7 @@ export function ProvidersView() {
       ];
     });
 
-    downloadCsv(`parochoi_exodon_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    exportTableCsv(`parochoi_exodon_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   // History Modal Data & Export
@@ -372,7 +382,7 @@ export function ProvidersView() {
       ];
     });
 
-    downloadCsv(
+    exportTableCsv(
       `kiniseis_${normalizeText(historyModalProvider.company).replace(/\s+/g, "_")}.csv`,
       headers,
       rows
@@ -463,7 +473,7 @@ export function ProvidersView() {
           )}
         </div>
 
-        <Btn variant="secondary" onClick={handleExportProvidersCsv}>
+        <Btn variant="outline" onClick={handleExportProvidersCsv}>
           Εξαγωγή σε Excel
         </Btn>
       </div>
@@ -538,7 +548,7 @@ export function ProvidersView() {
                             Πληρωμή
                           </Btn>
                           <Btn
-                            variant="secondary"
+                            variant="outline"
                             onClick={() => openEditModal(provider)}
                           >
                             Επεξεργασία
@@ -561,160 +571,160 @@ export function ProvidersView() {
       </div>
 
       {/* Modal 1: Create / Edit Provider ("Καρτέλα Παρόχου") */}
-      <Modal
-        open={editModalOpen}
-        onClose={() => setEditModalOpen(false)}
-        title={
-          editingProvider
-            ? `Καρτέλα Παρόχου — ${editingProvider.company}`
-            : "Καρτέλα Νέου Παρόχου"
-        }
-      >
-        <div className="flex flex-col gap-4">
-          {formError && (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive">
-              {formError}
-            </div>
-          )}
+      {editModalOpen && (
+        <Modal
+          onClose={() => setEditModalOpen(false)}
+          title={
+            editingProvider
+              ? `Καρτέλα Παρόχου — ${editingProvider.company}`
+              : "Καρτέλα Νέου Παρόχου"
+          }
+        >
+          <div className="flex flex-col gap-4">
+            {formError && (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-medium text-destructive">
+                {formError}
+              </div>
+            )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <Field label="Επωνυμία Επιχείρησης / Εταιρείας *">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <Field label="Επωνυμία Επιχείρησης / Εταιρείας *">
+                  <input
+                    type="text"
+                    value={form.company}
+                    onChange={(e) => setForm({ ...form, company: e.target.value })}
+                    placeholder="π.χ. Cosmote, ΔΕΗ, Ενοίκιο, Λογιστής"
+                    className={inputClass}
+                    autoFocus
+                  />
+                </Field>
+              </div>
+
+              <Field label="Όνομα Επαφής">
                 <input
                   type="text"
-                  value={form.company}
-                  onChange={(e) => setForm({ ...form, company: e.target.value })}
-                  placeholder="π.χ. Cosmote, ΔΕΗ, Ενοίκιο, Λογιστής"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="π.χ. Γιώργος"
                   className={inputClass}
-                  autoFocus
                 />
               </Field>
-            </div>
 
-            <Field label="Όνομα Επαφής">
-              <input
-                type="text"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="π.χ. Γιώργος"
-                className={inputClass}
-              />
-            </Field>
-
-            <Field label="Επίθετο Επαφής">
-              <input
-                type="text"
-                value={form.surname}
-                onChange={(e) => setForm({ ...form, surname: e.target.value })}
-                placeholder="π.χ. Παπαδόπουλος"
-                className={inputClass}
-              />
-            </Field>
-
-            <Field label="Εσωτερικός Κωδικός">
-              <input
-                type="text"
-                value={form.code}
-                onChange={(e) => setForm({ ...form, code: e.target.value })}
-                placeholder="π.χ. PRV-001"
-                className={inputClass}
-              />
-            </Field>
-
-            <Field label="Κατάσταση Παρόχου">
-              <label className="flex h-10 cursor-pointer items-center justify-between rounded-lg border border-border bg-background px-3">
-                <span className="text-sm font-medium text-foreground">
-                  {form.active ? "Ενεργός" : "Ανενεργός"}
-                </span>
+              <Field label="Επίθετο Επαφής">
                 <input
-                  type="checkbox"
-                  checked={form.active}
-                  onChange={(e) => setForm({ ...form, active: e.target.checked })}
-                  className="h-5 w-5 accent-primary"
-                />
-              </label>
-            </Field>
-
-            <Field label="E-mail">
-              <input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="info@provider.gr"
-                className={inputClass}
-              />
-            </Field>
-
-            <Field label="Τηλέφωνο 1">
-              <input
-                type="tel"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="210 0000000"
-                className={inputClass}
-              />
-            </Field>
-
-            <Field label="Κινητό Τηλέφωνο">
-              <input
-                type="tel"
-                value={form.mobile}
-                onChange={(e) => setForm({ ...form, mobile: e.target.value })}
-                placeholder="690 0000000"
-                className={inputClass}
-              />
-            </Field>
-
-            <div className="sm:col-span-2">
-              <Field label="Σημειώσεις">
-                <textarea
-                  rows={2}
-                  value={form.note}
-                  onChange={(e) => setForm({ ...form, note: e.target.value })}
-                  placeholder="Προαιρετικές σημειώσεις (π.χ. Αριθμός παροχής, IBAN, ημέρα λήξης)"
-                  className={`${inputClass} h-auto py-2`}
+                  type="text"
+                  value={form.surname}
+                  onChange={(e) => setForm({ ...form, surname: e.target.value })}
+                  placeholder="π.χ. Παπαδόπουλος"
+                  className={inputClass}
                 />
               </Field>
+
+              <Field label="Εσωτερικός Κωδικός">
+                <input
+                  type="text"
+                  value={form.code}
+                  onChange={(e) => setForm({ ...form, code: e.target.value })}
+                  placeholder="π.χ. PRV-001"
+                  className={inputClass}
+                />
+              </Field>
+
+              <Field label="Κατάσταση">
+                <label className="flex h-10 cursor-pointer items-center justify-between rounded-lg border border-border bg-background px-3">
+                  <span className="text-sm font-medium text-foreground">
+                    {form.active ? "Ενεργός" : "Ανενεργός"}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={form.active}
+                    onChange={(e) => setForm({ ...form, active: e.target.checked })}
+                    className="h-5 w-5 accent-primary"
+                  />
+                </label>
+              </Field>
+
+              <Field label="E-mail">
+                <input
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="info@provider.gr"
+                  className={inputClass}
+                />
+              </Field>
+
+              <Field label="Τηλέφωνο 1">
+                <input
+                  type="tel"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="210 0000000"
+                  className={inputClass}
+                />
+              </Field>
+
+              <Field label="Κινητό Τηλέφωνο">
+                <input
+                  type="tel"
+                  value={form.mobile}
+                  onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+                  placeholder="690 0000000"
+                  className={inputClass}
+                />
+              </Field>
+
+              <div className="sm:col-span-2">
+                <Field label="Σημειώσεις">
+                  <textarea
+                    rows={2}
+                    value={form.note}
+                    onChange={(e) => setForm({ ...form, note: e.target.value })}
+                    placeholder="Προαιρετικές σημειώσεις (π.χ. Αριθμός παροχής, IBAN, ημέρα λήξης)"
+                    className={`${inputClass} h-auto py-2`}
+                  />
+                </Field>
+              </div>
             </div>
-          </div>
 
-          {/* Intale Specification Information Banner */}
-          <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs leading-relaxed text-sky-900 dark:text-sky-200">
-            {INTALE_PROVIDER_INFO}
-          </div>
+            {/* Intale Specification Information Banner */}
+            <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs leading-relaxed text-sky-900 dark:text-sky-200">
+              {INTALE_PROVIDER_INFO}
+            </div>
 
-          {/* Footer Action Buttons */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {editingProvider && (
-                <Btn variant="danger" onClick={handleDeleteProvider}>
-                  Διαγραφή
+            {/* Footer Action Buttons */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {editingProvider && (
+                  <Btn variant="danger" onClick={handleDeleteProvider}>
+                    Διαγραφή
+                  </Btn>
+                )}
+                <Btn variant="outline" onClick={handlePayFromEditModal}>
+                  Πληρωμή Εξόδου
                 </Btn>
-              )}
-              <Btn variant="secondary" onClick={handlePayFromEditModal}>
-                Πληρωμή Εξόδου
-              </Btn>
-            </div>
+              </div>
 
-            <div className="flex items-center gap-2">
-              <Btn variant="ghost" onClick={() => setEditModalOpen(false)}>
-                Ακύρωση
-              </Btn>
-              <Btn variant="primary" onClick={() => handleSaveProvider()}>
-                Αποθήκευση
-              </Btn>
+              <div className="flex items-center gap-2">
+                <Btn variant="ghost" onClick={() => setEditModalOpen(false)}>
+                  Ακύρωση
+                </Btn>
+                <Btn variant="primary" onClick={() => handleSaveProvider()}>
+                  Αποθήκευση
+                </Btn>
+              </div>
             </div>
           </div>
-        </div>
-      </Modal>
+        </Modal>
+      )}
 
       {/* Modal 2: Payment from Cash Drawer ("Πληρωμή Παρόχου από το Ταμείο") */}
-      <Modal
-        open={Boolean(paymentModalProvider)}
-        onClose={() => setPaymentModalProvider(null)}
-        title="Πληρωμή Παρόχου από το Ταμείο"
-      >
-        {paymentModalProvider && (
+      {paymentModalProvider && (
+        <Modal
+          onClose={() => setPaymentModalProvider(null)}
+          title="Πληρωμή Παρόχου από το Ταμείο"
+        >
           <form onSubmit={handleConfirmPayment} className="flex flex-col gap-4">
             {!state.shift ? (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
@@ -726,7 +736,7 @@ export function ProvidersView() {
                 <div className="mt-3 flex justify-end gap-2">
                   <Btn
                     type="button"
-                    variant="secondary"
+                    variant="outline"
                     onClick={() => setPaymentModalProvider(null)}
                   >
                     Κλείσιμο
@@ -797,20 +807,15 @@ export function ProvidersView() {
               </>
             )}
           </form>
-        )}
-      </Modal>
+        </Modal>
+      )}
 
       {/* Modal 3: Provider Payment History ("Κινήσεις Παρόχου") */}
-      <Modal
-        open={Boolean(historyModalProvider)}
-        onClose={() => setHistoryModalProvider(null)}
-        title={
-          historyModalProvider
-            ? `Κινήσεις Παρόχου — ${historyModalProvider.company}`
-            : "Κινήσεις Παρόχου"
-        }
-      >
-        {historyModalProvider && (
+      {historyModalProvider && (
+        <Modal
+          onClose={() => setHistoryModalProvider(null)}
+          title={`Κινήσεις Παρόχου — ${historyModalProvider.company}`}
+        >
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3.5">
               <div>
@@ -822,7 +827,7 @@ export function ProvidersView() {
 
               <div className="flex items-center gap-2">
                 <Btn
-                  variant="secondary"
+                  variant="outline"
                   onClick={handleExportHistoryCsv}
                   disabled={historyMovements.length === 0}
                 >
@@ -843,7 +848,7 @@ export function ProvidersView() {
               </div>
             </div>
 
-            <div className="max-h-[55vh] overflow-auto rounded-xl border border-border">
+            <div className="max-h-[360px] overflow-auto rounded-lg border border-border">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/50 text-xs font-semibold uppercase text-muted-foreground">
@@ -904,8 +909,8 @@ export function ProvidersView() {
               </Btn>
             </div>
           </div>
-        )}
-      </Modal>
+        </Modal>
+      )}
     </div>
   );
 }
