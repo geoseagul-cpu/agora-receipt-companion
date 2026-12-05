@@ -155,7 +155,7 @@ function isVoidedRaw(o: unknown): boolean {
 
 function isWaste(r: unknown): boolean {
   const b = asBag(r);
-  if (b.waste === true || b.isWaste === true) return true;
+  if (b["waste"] === true || b["isWaste"] === true) return true;
   return ["kind", "type", "mode"].some((k) => b[k] === "waste");
 }
 
@@ -189,14 +189,14 @@ function buildProductIndex(state: PosState): Map<string, ProductInfo> {
 }
 
 function receiptLines(r: unknown, index: Map<string, ProductInfo>): LineRow[] {
-  const raw = asBag(r).lines;
+  const raw = asBag(r)["lines"];
   if (!Array.isArray(raw)) return [];
   return raw.map((l: unknown) => {
     const productId = str(l, ["productId", "id"]);
     const info = index.get(productId);
     const rate = info ? info.rate : (num(l, ["vat"]) ?? vatOfCategory(""));
     // A returned line gives money back, so it counts against the receipt.
-    const sign = asBag(l).refund === true ? -1 : 1;
+    const sign = asBag(l)["refund"] === true ? -1 : 1;
     const qty = sign * (num(l, ["qty", "quantity"]) ?? 0);
     const unit = num(l, ["price", "unitPrice"]) ?? 0;
     const gross = unit * qty;
@@ -246,10 +246,14 @@ function fromReceipt(r: RawReceipt, index: Map<string, ProductInfo>): UnifiedDoc
 
   const voided = isVoidedRaw(r);
   const waste = isWaste(r);
-  const docType: UnifiedDocType = voided ? "receipt_void" : waste ? "receipt_waste" : "receipt_sale";
+  const docType: UnifiedDocType = voided
+    ? "receipt_void"
+    : waste
+      ? "receipt_waste"
+      : "receipt_sale";
 
   let method = paymentLabel(str(r, K.payment));
-  const payments = asBag(r).payments;
+  const payments = asBag(r)["payments"];
   if (Array.isArray(payments) && payments.length > 0) {
     const labels = [
       ...new Set(
@@ -488,7 +492,9 @@ function dateOf(doc: UnifiedDoc): string {
 }
 
 function typeLabelOf(doc: UnifiedDoc): string {
-  return doc.isVoided && doc.docType !== "receipt_void" ? `${doc.docTypeLabel} (ακυρωμένο)` : doc.docTypeLabel;
+  return doc.isVoided && doc.docType !== "receipt_void"
+    ? `${doc.docTypeLabel} (ακυρωμένο)`
+    : doc.docTypeLabel;
 }
 
 export function ledgerSummaryToCsv(docs: UnifiedDoc[]): string {
@@ -559,7 +565,18 @@ export function ledgerDetailedToCsv(docs: UnifiedDoc[], state: PosState): string
     }
     for (const l of items) {
       lines.push(
-        row([...base, l.name, String(l.qty).replace(".", ","), l.unit, `${l.vatRate}`, l.net, l.vat, l.gross, d.paymentMethod, d.notes]),
+        row([
+          ...base,
+          l.name,
+          String(l.qty).replace(".", ","),
+          l.unit,
+          `${l.vatRate}`,
+          l.net,
+          l.vat,
+          l.gross,
+          d.paymentMethod,
+          d.notes,
+        ]),
       );
     }
   }

@@ -45,3 +45,6 @@ use the editor.
 - Back-office sections are the `SECTIONS` list in `AdminScreen.tsx` (Products, Stock, Supply, Accounting, Statistics); there is no Customers, Settings or Insights section. Why: the owner approved exactly these five.
 - The back-office product list is filtered only through `filterProducts`, and supplier names come from `supplierOptions`; a product stores its suppliers as names in `suppliers`. Why: one tested rule for search and filters until supplier profiles exist.
 - Warehouse figures come from `stockByCategory` (negative stock counts as zero) and stock takes from `stockTakeList`; every export is a `...ToCsv` function in `logic.ts` (BOM, semicolons, decimal commas) saved with `downloadCsv` from `ui.tsx`. Why: screen, file and tests show the same numbers, and Greek Excel opens the file cleanly.
+
+- Statistics views live under `components/pos/stats`; read-only analytics and Greek CSV formatting are pure functions in `stats/shared.ts`, covered by adjacent tests. Why: uploaded views share one tested calculation without changing persisted POS data.
+- Sales analytics resolve VAT from product category IDs and treat stored average purchase cost as VAT-exclusive; cancelled/waste receipts are excluded and refund lines are signed. Why: statistics agree with procurement and receipt totals.

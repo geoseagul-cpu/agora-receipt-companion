@@ -3,7 +3,7 @@ import { ArrowLeft, Lock } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { SHOP_NAME, checkPin } from "@/lib/pos/logic";
-import { DayTab } from "./DayTab";
+import { StatsTab } from "./stats/StatsTab";
 import { ProductsTab } from "./ProductsTab";
 import { StockTab } from "./StockTab";
 import { SuppliesTab } from "./SuppliesTab";
@@ -65,12 +65,7 @@ export function AdminScreen() {
         {section === "stock" && <StockTab />}
         {section === "supply" && <SuppliesTab />}
         {section === "accounting" && <AccountingTab />}
-        {section === "stats" && (
-          <>
-            <h1 className="mb-3 text-xl font-extrabold">Προσωπικού · Βάρδιες</h1>
-            <DayTab />
-          </>
-        )}
+        {section === "stats" && <StatsTab />}
       </main>
     </div>
   );
