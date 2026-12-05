@@ -14,7 +14,7 @@ import { formatDate, formatMoney, round2 } from "@/lib/pos/logic";
 import { updatePos, usePos } from "@/lib/pos/store";
 import type { CashMovement, Delivery } from "@/lib/pos/types";
 import { cn } from "@/lib/utils";
-import { Btn, Field, Modal, downloadCsv, inputClass } from "../ui";
+import { Btn, Field, Modal, downloadCsv, inputClass } from "../../ui";
 import {
   DOC_TYPE_LABEL,
   ENVIRONMENT_LABEL,
