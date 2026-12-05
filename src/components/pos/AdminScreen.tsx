@@ -7,7 +7,7 @@ import { DayTab } from "./DayTab";
 import { ProductsTab } from "./ProductsTab";
 import { StockTab } from "./StockTab";
 import { SuppliesTab } from "./SuppliesTab";
-import { DocumentsView } from "./supplies/accounting/DocumentsView";
+import { AccountingTab } from "./supplies/accounting/AccountingTab";
 import { NumPad } from "./ui";
 
 const SECTIONS = [
