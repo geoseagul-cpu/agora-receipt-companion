@@ -1,6 +1,6 @@
 import type { PosState } from "@/lib/pos/types";
 import { formatDate, round2 } from "@/lib/pos/logic";
-import { lineNet, vatOfCategory } from "@/lib/pos/supply";
+import { lineNet, sameName, vatOfCategory } from "@/lib/pos/supply";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -135,9 +135,6 @@ const K = {
 const PAYMENT_LABEL: Record<string, string> = {
   cash: "Μετρητά",
   card: "Κάρτα",
-  credit: "Επί πιστώσει",
-  account: "Επί πιστώσει",
-  charge: "Επί πιστώσει",
   transfer: "Έμβασμα",
   check: "Επιταγή",
   cheque: "Επιταγή",
@@ -146,6 +143,10 @@ const PAYMENT_LABEL: Record<string, string> = {
 function paymentLabel(raw: string): string {
   if (!raw) return "—";
   return PAYMENT_LABEL[raw.toLowerCase()] ?? raw;
+}
+
+function sameDoc(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 function isVoidedRaw(o: unknown): boolean {
@@ -194,7 +195,9 @@ function receiptLines(r: unknown, index: Map<string, ProductInfo>): LineRow[] {
     const productId = str(l, ["productId", "id"]);
     const info = index.get(productId);
     const rate = info ? info.rate : (num(l, ["vat"]) ?? vatOfCategory(""));
-    const qty = num(l, ["qty", "quantity"]) ?? 0;
+    // A returned line gives money back, so it counts against the receipt.
+    const sign = asBag(l).refund === true ? -1 : 1;
+    const qty = sign * (num(l, ["qty", "quantity"]) ?? 0);
     const unit = num(l, ["price", "unitPrice"]) ?? 0;
     const gross = unit * qty;
     const net = gross / (1 + rate / 100);
@@ -309,7 +312,7 @@ function fromDelivery(d: RawDelivery): UnifiedDoc {
   };
 }
 
-function fromSupplyDoc(doc: RawSupplyDoc): UnifiedDoc {
+function fromSupplyDoc(doc: RawSupplyDoc, paidAtTill: boolean): UnifiedDoc {
   const docType: UnifiedDocType =
     doc.kind === "credit" || doc.docType === "credit"
       ? "supply_credit"
@@ -329,7 +332,14 @@ function fromSupplyDoc(doc: RawSupplyDoc): UnifiedDoc {
     net: round2(doc.net),
     vat: round2(doc.vat),
     total: round2(doc.total),
-    paymentMethod: docType === "supply_credit" ? "—" : paid ? "Μετρητά" : "Επί πιστώσει",
+    paymentMethod:
+      docType === "supply_credit"
+        ? "—"
+        : paidAtTill
+          ? "Μετρητά (Γρήγορη Παραλαβή)"
+          : paid
+            ? "Μετρητά"
+            : "Επί πιστώσει",
     party: doc.supplier,
     operator: doc.operator ?? "",
     notes: doc.note ?? "",
@@ -372,14 +382,48 @@ function fromMovement(m: RawMovement): UnifiedDoc | null {
   };
 }
 
+/**
+ * A Quick Receive with cash paid at the till is matched to the back-office invoice with the
+ * same supplier and number (the same rule as `quickPaymentFor`). The invoice is then the
+ * document of record, so the Quick Receive is not counted a second time.
+ */
+function linkedQuickReceives(state: PosState): { deliveries: Set<string>; docs: Set<string> } {
+  const deliveries = new Set<string>();
+  const docs = new Set<string>();
+  for (const d of state.deliveries) {
+    const number = (d.docNumber ?? "").trim();
+    if (!(d.paid > 0) || number === "") continue;
+    const doc = state.supplyDocs.find(
+      (x) =>
+        x.kind === "receipt" &&
+        x.status === "done" &&
+        !x.voidedAt &&
+        sameName(x.supplier, d.supplier) &&
+        sameDoc(x.docNumber, number),
+    );
+    if (doc) {
+      deliveries.add(d.id);
+      docs.add(doc.id);
+    }
+  }
+  return { deliveries, docs };
+}
+
 export function normalizeAllDocs(state: PosState): UnifiedDoc[] {
   const index = buildProductIndex(state);
+  const linked = linkedQuickReceives(state);
   const out: UnifiedDoc[] = [];
 
-  for (const r of state.receipts) out.push(fromReceipt(r, index));
-  for (const d of state.deliveries) out.push(fromDelivery(d));
+  for (const r of state.receipts) {
+    // Sales on credit (βερεσέ) are not used in this shop, so they are left out.
+    if (r.payment === "credit") continue;
+    out.push(fromReceipt(r, index));
+  }
+  for (const d of state.deliveries) {
+    if (!linked.deliveries.has(d.id)) out.push(fromDelivery(d));
+  }
   for (const doc of state.supplyDocs) {
-    if (doc.status === "done") out.push(fromSupplyDoc(doc));
+    if (doc.status === "done") out.push(fromSupplyDoc(doc, linked.docs.has(doc.id)));
   }
   for (const m of state.movements) {
     // "-pay" movements are already counted inside their Delivery / SupplyDoc.
