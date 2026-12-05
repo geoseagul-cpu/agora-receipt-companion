@@ -64,7 +64,7 @@ export function AdminScreen() {
         {section === "products" && <ProductsTab />}
         {section === "stock" && <StockTab />}
         {section === "supply" && <SuppliesTab />}
-        {section === "accounting" && <DocumentsView />}
+        {section === "accounting" && <AccountingTab />}
         {section === "stats" && (
           <>
             <h1 className="mb-3 text-xl font-extrabold">Προσωπικού · Βάρδιες</h1>
