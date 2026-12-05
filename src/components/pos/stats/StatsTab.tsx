@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { Btn } from "../ui";
-import { DayTab } from "../DayTab";
+import React, { useState } from "react";
 import { SalesStatsView } from "./SalesStatsView";
+import { PurchasesStatsView } from "./PurchasesStatsView";
+import { FinancialsStatsView } from "./FinancialsStatsView";
+import { DayTab } from "../DayTab";
 
 type StatsSubTab = "sales" | "purchases" | "financials" | "staff" | "activity";
 
-const TABS: { id: StatsSubTab; label: string }[] = [
+const STATS_TABS: { id: StatsSubTab; label: string }[] = [
   { id: "sales", label: "Πωλήσεων" },
   { id: "purchases", label: "Αγορών" },
   { id: "financials", label: "Οικονομικά" },
@@ -20,25 +21,22 @@ export function StatsTab() {
     <div className="flex flex-col gap-4">
       {/* Top Sub-Navigation Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-muted/50 p-1">
-          {TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
+        <div className="inline-flex flex-wrap rounded-xl border border-border bg-muted/50 p-1">
+          {STATS_TABS.map((tab) => {
+            const active = activeTab === tab.id;
             return (
-              <Btn
-                size="sm"
-                variant="ghost"
-                disabled={tab.id !== "sales" && tab.id !== "staff"}
+              <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
-                  isActive
+                  active
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {tab.label}
-              </Btn>
+              </button>
             );
           })}
         </div>
@@ -47,8 +45,20 @@ export function StatsTab() {
       {/* Active Sub-View */}
       <div>
         {activeTab === "sales" && <SalesStatsView />}
-
+        {activeTab === "purchases" && <PurchasesStatsView />}
+        {activeTab === "financials" && <FinancialsStatsView />}
         {activeTab === "staff" && <DayTab />}
+        {activeTab === "activity" && (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card p-12 text-center">
+            <h3 className="text-base font-bold text-foreground">
+              Ιστορικό Δραστηριοτήτων (Audit Log)
+            </h3>
+            <p className="mt-1 max-w-md text-xs text-muted-foreground">
+              Η ενότητα καταγραφής κινήσεων χρηστών και δραστηριοτήτων θα ενεργοποιηθεί στο
+              Μέρος 3.
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
