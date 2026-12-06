@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   ArrowLeft,
   Banknote,
   Download,
+  FileUp,
   Info,
   Minus,
   PackageCheck,
@@ -31,6 +32,7 @@ import {
   productBarcodes,
   stockOf,
 } from "@/lib/pos/logic";
+import { parseScannerJson } from "@/lib/pos/scannerTransfer";
 import { usePos, updatePos } from "@/lib/pos/store";
 import type { Product, SupplyDoc, SupplyDocType, SupplyLine } from "@/lib/pos/types";
 import { Btn, Field, Modal, downloadCsv, inputClass } from "../ui";
@@ -47,8 +49,6 @@ const DOC_TYPE_OPTIONS: { value: SupplyDocType; label: string }[] = [
 ];
 
 const VAT_RATES = [24, 13, 6, 0];
-
-type ProductView = Product & { barcode?: string; stock?: number };
 
 function productBarcode(p: Product): string {
   return productBarcodes(p).join(" · ");
@@ -187,6 +187,7 @@ function ReceiveEditor({
   onNavigate: SuppliesViewProps["onNavigate"];
 }) {
   const state = usePos();
+  const scannerFileRef = useRef<HTMLInputElement>(null);
 
   const productById = useMemo(() => {
     const m = new Map<string, Product>();
@@ -281,6 +282,69 @@ function ReceiveEditor({
     });
     setQuery("");
     touch();
+  };
+
+  const handleScannerImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!supplier) {
+      toast.error("Επιλέξτε πρώτα προμηθευτή πριν την εισαγωγή από Scanner.");
+      return;
+    }
+
+    try {
+      const raw = await file.text();
+      const payload = parseScannerJson(raw);
+      if (payload.type !== "receiving") {
+        toast.error("Το αρχείο δεν είναι παραλαβή (receiving).");
+        return;
+      }
+
+      const matchedQty = new Map<string, number>();
+      let unmatched = 0;
+
+      for (const item of payload.items) {
+        const p =
+          (item.productId ? productById.get(item.productId) : undefined) ??
+          state.products.find((prod) => hasBarcode(prod, item.barcode));
+        if (p) {
+          matchedQty.set(p.id, (matchedQty.get(p.id) ?? 0) + item.qty);
+        } else {
+          unmatched++;
+        }
+      }
+
+      if (matchedQty.size === 0) {
+        toast.error("Δεν βρέθηκαν αντιστοιχισμένα προϊόντα στο αρχείο.");
+        return;
+      }
+
+      setLines((prev) => {
+        const next = [...prev];
+        for (const [pid, qty] of matchedQty.entries()) {
+          const idx = next.findIndex((l) => l.productId === pid);
+          if (idx >= 0) {
+            next[idx] = { ...next[idx], qty: next[idx].qty + qty };
+          } else {
+            const p = productById.get(pid);
+            if (p) {
+              next.push({ ...supplyLineFor(state, supplier, p), qty });
+            }
+          }
+        }
+        return next;
+      });
+
+      touch();
+      toast.success(
+        `Προστέθηκαν ${matchedQty.size} είδη από το Scanner.` +
+          (unmatched > 0 ? ` (${unmatched} άγνωστα barcodes αγνοήθηκαν)` : ""),
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Σφάλμα ανάγνωσης αρχείου Scanner.");
+    }
   };
 
   const buildInput = (): SupplyDocInput => ({
@@ -517,26 +581,43 @@ function ReceiveEditor({
         </div>
       )}
 
-      {/* Search */}
+      {/* Search + Scanner Import */}
       {!readOnly && (
         <div className="relative shrink-0 border-b border-border bg-card p-3">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
+              />
+              <input
+                className={`${inputClass} h-11 w-full pl-10`}
+                placeholder="Αναζήτηση προϊόντος (όνομα ή barcode)"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && results[0]) {
+                    e.preventDefault();
+                    addProduct(results[0]);
+                  }
+                }}
+              />
+            </div>
             <input
-              className={`${inputClass} h-11 w-full pl-10`}
-              placeholder="Αναζήτηση προϊόντος (όνομα ή barcode)"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && results[0]) {
-                  e.preventDefault();
-                  addProduct(results[0]);
-                }
-              }}
+              ref={scannerFileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={handleScannerImport}
             />
+            <Btn
+              type="button"
+              variant="outline"
+              className="h-11 shrink-0 gap-2 px-4"
+              onClick={() => scannerFileRef.current?.click()}
+            >
+              <FileUp className="h-5 w-5" aria-hidden /> Εισαγωγή Scanner
+            </Btn>
           </div>
           {query.trim() && (
             <div className="absolute left-3 right-3 top-full z-20 mt-1 max-h-80 overflow-auto rounded-lg border border-border bg-card shadow-lg">
@@ -590,7 +671,7 @@ function ReceiveEditor({
             {lines.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
-                  Δεν υπάρχουν είδη. Αναζητήστε προϊόν ή σκανάρετε barcode.
+                  Δεν υπάρχουν είδη. Αναζητήστε προϊόν, σκανάρετε barcode ή εισάγετε αρχείο Scanner.
                 </td>
               </tr>
             ) : (
@@ -837,7 +918,6 @@ function NumInput({
   value: number;
   onCommit: (n: number) => void;
   label: string;
-  /** when true the value must be greater than zero, otherwise zero is allowed */
   positive?: boolean;
   max?: number;
   disabled?: boolean;
