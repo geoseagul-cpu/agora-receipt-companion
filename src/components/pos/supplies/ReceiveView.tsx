@@ -32,7 +32,8 @@ import {
   productBarcodes,
   stockOf,
 } from "@/lib/pos/logic";
-import { parseScannerJson } from "@/lib/pos/scannerTransfer";
+import { mergeScannerReceiving, type ScannerTransferPayload } from "@/lib/pos/scannerSync";
+import { ScannerTransferTools } from "../scanner/ScannerTransferTools";
 import { usePos, updatePos } from "@/lib/pos/store";
 import type { Product, SupplyDoc, SupplyDocType, SupplyLine } from "@/lib/pos/types";
 import { Btn, Field, Modal, downloadCsv, inputClass } from "../ui";
@@ -187,7 +188,6 @@ function ReceiveEditor({
   onNavigate: SuppliesViewProps["onNavigate"];
 }) {
   const state = usePos();
-  const scannerFileRef = useRef<HTMLInputElement>(null);
 
   const productById = useMemo(() => {
     const m = new Map<string, Product>();
@@ -284,67 +284,11 @@ function ReceiveEditor({
     touch();
   };
 
-  const handleScannerImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    if (!supplier) {
-      toast.error("Επιλέξτε πρώτα προμηθευτή πριν την εισαγωγή από Scanner.");
-      return;
-    }
-
-    try {
-      const raw = await file.text();
-      const payload = parseScannerJson(raw);
-      if (payload.type !== "receiving") {
-        toast.error("Το αρχείο δεν είναι παραλαβή (receiving).");
-        return;
-      }
-
-      const matchedQty = new Map<string, number>();
-      let unmatched = 0;
-
-      for (const item of payload.items) {
-        const p =
-          (item.productId ? productById.get(item.productId) : undefined) ??
-          state.products.find((prod) => hasBarcode(prod, item.barcode));
-        if (p) {
-          matchedQty.set(p.id, (matchedQty.get(p.id) ?? 0) + item.qty);
-        } else {
-          unmatched++;
-        }
-      }
-
-      if (matchedQty.size === 0) {
-        toast.error("Δεν βρέθηκαν αντιστοιχισμένα προϊόντα στο αρχείο.");
-        return;
-      }
-
-      setLines((prev) => {
-        const next = [...prev];
-        for (const [pid, qty] of matchedQty.entries()) {
-          const idx = next.findIndex((l) => l.productId === pid);
-          if (idx >= 0) {
-            next[idx] = { ...next[idx], qty: next[idx].qty + qty };
-          } else {
-            const p = productById.get(pid);
-            if (p) {
-              next.push({ ...supplyLineFor(state, supplier, p), qty });
-            }
-          }
-        }
-        return next;
-      });
-
-      touch();
-      toast.success(
-        `Προστέθηκαν ${matchedQty.size} είδη από το Scanner.` +
-          (unmatched > 0 ? ` (${unmatched} άγνωστα barcodes αγνοήθηκαν)` : ""),
-      );
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Σφάλμα ανάγνωσης αρχείου Scanner.");
-    }
+  const applyScanner = (payload: ScannerTransferPayload) => {
+    if (readOnly) return;
+    setLines((prev) => mergeScannerReceiving(state, supplier, prev, payload));
+    touch();
+    toast.success("Τα είδη προστέθηκαν στην παραλαβή.");
   };
 
   const buildInput = (): SupplyDocInput => ({
@@ -603,21 +547,11 @@ function ReceiveEditor({
                 }}
               />
             </div>
-            <input
-              ref={scannerFileRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={handleScannerImport}
+            <ScannerTransferTools
+              mode="receiving"
+              disabled={!supplier || readOnly}
+              onApply={applyScanner}
             />
-            <Btn
-              type="button"
-              variant="outline"
-              className="h-11 shrink-0 gap-2 px-4"
-              onClick={() => scannerFileRef.current?.click()}
-            >
-              <FileUp className="h-5 w-5" aria-hidden /> Εισαγωγή Scanner
-            </Btn>
           </div>
           {query.trim() && (
             <div className="absolute left-3 right-3 top-full z-20 mt-1 max-h-80 overflow-auto rounded-lg border border-border bg-card shadow-lg">

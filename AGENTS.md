@@ -48,3 +48,6 @@ use the editor.
 
 - Statistics views live under `components/pos/stats`; read-only analytics and Greek CSV formatting are pure functions in `stats/shared.ts`, covered by adjacent tests. Why: uploaded views share one tested calculation without changing persisted POS data.
 - Sales analytics resolve VAT from product category IDs and treat stored average purchase cost as VAT-exclusive; cancelled/waste receipts are excluded and refund lines are signed. Why: statistics agree with procurement and receipt totals.
+
+- Scanner JSON validation, barcode resolution and import rules live in `lib/pos/scannerSync.ts`; inventory uses `countStock`, receiving only stages lines until `saveSupplyDoc`. Why: transfers cannot bypass inventory history or duplicate invoice payments.
+- Camera capture dynamically imports `html5-qrcode` after a user gesture; the phone scanner keeps separate local draft lists and transfers JSON, not live device synchronization. Why: SSR stays browser-safe and all shop data remains offline.

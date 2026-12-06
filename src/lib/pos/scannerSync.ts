@@ -1,5 +1,8 @@
-export type ScannerPayloadType = 'receiving' | 'stocktake' | 'products';
+import { countStock, hasBarcode, productBarcodes } from "./logic";
+import { supplyLineFor } from "./supply";
+import type { PosState, Product, SupplyLine } from "./types";
 
+export type ScanMode = "receiving" | "stocktake";
 export interface ScannedItem {
   barcode: string;
   qty: number;
@@ -7,187 +10,212 @@ export interface ScannedItem {
   productName?: string;
   scannedAt: string;
 }
-
 export interface ScannerTransferPayload {
   version: 1;
-  type: 'receiving' | 'stocktake';
+  type: ScanMode;
   createdAt: string;
-  deviceLabel?: string;
   items: ScannedItem[];
 }
-
 export interface ProductCatalogItem {
   id: string;
   name: string;
   barcode?: string;
+  extraBarcodes?: string[];
   price: number;
-  cost?: number;
-  stock?: number;
-  category?: string;
-  vatRate?: number;
-  updatedAt?: string;
 }
-
 export interface ProductCatalogPayload {
   version: 1;
-  type: 'products';
+  type: "products";
   exportedAt: string;
   products: ProductCatalogItem[];
 }
-
 export type AnyScannerPayload = ScannerTransferPayload | ProductCatalogPayload;
+const record = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+const validDate = (value: unknown): value is string =>
+  typeof value === "string" && Number.isFinite(Date.parse(value));
 
-export function isScannerTransferPayload(data: unknown): data is ScannerTransferPayload {
-  if (!data || typeof data !== 'object') return false;
-  const obj = data as Record<string, unknown>;
-  if (obj.version !== 1) return false;
-  if (obj.type !== 'receiving' && obj.type !== 'stocktake') return false;
-  if (!Array.isArray(obj.items)) return false;
-
-  return obj.items.every((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const it = item as Record<string, unknown>;
-    return typeof it.barcode === 'string' && it.barcode.trim().length > 0 && typeof it.qty === 'number' && it.qty >= 0;
+export function isScannerTransferPayload(value: unknown): value is ScannerTransferPayload {
+  const obj = record(value);
+  if (
+    !obj ||
+    obj["version"] !== 1 ||
+    !["receiving", "stocktake"].includes(String(obj["type"])) ||
+    !validDate(obj["createdAt"]) ||
+    !Array.isArray(obj["items"])
+  )
+    return false;
+  return obj["items"].every((value: unknown) => {
+    const item = record(value);
+    return (
+      item &&
+      typeof item["barcode"] === "string" &&
+      item["barcode"].trim().length > 0 &&
+      typeof item["qty"] === "number" &&
+      Number.isFinite(item["qty"]) &&
+      item["qty"] >= 0 &&
+      (obj["type"] === "stocktake" || item["qty"] > 0) &&
+      validDate(item["scannedAt"]) &&
+      (item["productId"] === undefined || typeof item["productId"] === "string") &&
+      (item["productName"] === undefined || typeof item["productName"] === "string")
+    );
   });
 }
-
-export function isProductCatalogPayload(data: unknown): data is ProductCatalogPayload {
-  if (!data || typeof data !== 'object') return false;
-  const obj = data as Record<string, unknown>;
-  if (obj.version !== 1 || obj.type !== 'products') return false;
-  if (!Array.isArray(obj.products)) return false;
-
-  return obj.products.every((p) => {
-    if (!p || typeof p !== 'object') return false;
-    const prod = p as Record<string, unknown>;
-    return typeof prod.id === 'string' && typeof prod.name === 'string' && typeof prod.price === 'number';
+export function isProductCatalogPayload(value: unknown): value is ProductCatalogPayload {
+  const obj = record(value);
+  if (
+    !obj ||
+    obj["version"] !== 1 ||
+    obj["type"] !== "products" ||
+    !validDate(obj["exportedAt"]) ||
+    !Array.isArray(obj["products"])
+  )
+    return false;
+  return obj["products"].every((value: unknown) => {
+    const p = record(value);
+    return (
+      p &&
+      typeof p["id"] === "string" &&
+      typeof p["name"] === "string" &&
+      typeof p["price"] === "number" &&
+      Number.isFinite(p["price"]) &&
+      p["price"] >= 0 &&
+      (p["barcode"] === undefined || typeof p["barcode"] === "string") &&
+      (p["extraBarcodes"] === undefined ||
+        (Array.isArray(p["extraBarcodes"]) &&
+          p["extraBarcodes"].every((b: unknown) => typeof b === "string")))
+    );
   });
 }
-
-export function parseScannerJson(rawText: string): AnyScannerPayload {
-  const parsed = JSON.parse(rawText);
-  if (isScannerTransferPayload(parsed) || isProductCatalogPayload(parsed)) {
-    return parsed;
+export function parseScannerJson(raw: string): AnyScannerPayload {
+  const parsed: unknown = JSON.parse(raw);
+  if (isScannerTransferPayload(parsed) || isProductCatalogPayload(parsed)) return parsed;
+  // Accept exports from the previously uploaded modal, using one canonical format internally.
+  const old = record(parsed);
+  if (
+    old?.["version"] === "1.0" &&
+    ["inventory", "receiving"].includes(String(old["type"])) &&
+    Array.isArray(old["items"])
+  ) {
+    const at = old["exportedAt"];
+    const normalized = {
+      version: 1,
+      type: old["type"] === "inventory" ? "stocktake" : "receiving",
+      createdAt: at,
+      items: old["items"].map((value: unknown) => {
+        const i = record(value);
+        return { barcode: i?.["barcode"], qty: i?.["quantity"], scannedAt: at };
+      }),
+    };
+    if (isScannerTransferPayload(normalized)) return normalized;
   }
-  throw new Error('Μη έγκυρη μορφή αρχείου POS Scanner.');
+  throw new Error("Μη έγκυρο αρχείο σκάνερ. Ελέγξτε τον τύπο και τις ποσότητες.");
 }
-
+export function catalogForScanner(products: Product[]): ProductCatalogPayload {
+  return {
+    version: 1,
+    type: "products",
+    exportedAt: new Date().toISOString(),
+    products: products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      barcode: p.barcode,
+      extraBarcodes: productBarcodes(p).slice(1),
+      price: p.price,
+    })),
+  };
+}
+export function resolveScans(products: Product[], items: ScannedItem[]) {
+  const quantities = new Map<string, number>();
+  const unknown: ScannedItem[] = [];
+  for (const item of items) {
+    const product = products.find((p) => hasBarcode(p, item.barcode.trim()));
+    if (!product) {
+      unknown.push(item);
+      continue;
+    }
+    quantities.set(product.id, (quantities.get(product.id) ?? 0) + item.qty);
+  }
+  return { quantities, unknown };
+}
+export function applyScannerStocktake(
+  state: PosState,
+  payload: ScannerTransferPayload,
+  sessionId: string,
+  now: string,
+): PosState {
+  if (!isScannerTransferPayload(payload) || payload.type !== "stocktake")
+    throw new Error("Απαιτείται αρχείο απογραφής.");
+  const { quantities } = resolveScans(state.products, payload.items);
+  let next = state;
+  for (const [productId, counted] of quantities)
+    next = countStock(next, { sessionId, productId, counted }, now);
+  return next;
+}
+export function mergeScannerReceiving(
+  state: PosState,
+  supplier: string,
+  lines: SupplyLine[],
+  payload: ScannerTransferPayload,
+): SupplyLine[] {
+  if (!supplier.trim() || !isScannerTransferPayload(payload) || payload.type !== "receiving")
+    throw new Error("Επιλέξτε προμηθευτή και αρχείο παραλαβής.");
+  const { quantities } = resolveScans(state.products, payload.items);
+  const next = lines.map((l) => ({ ...l }));
+  for (const [id, qty] of quantities) {
+    const existing = next.find((l) => l.productId === id);
+    if (existing) existing.qty += qty;
+    else {
+      const p = state.products.find((p) => p.id === id);
+      if (p) next.push({ ...supplyLineFor(state, supplier, p), qty });
+    }
+  }
+  return next;
+}
 export function triggerScanFeedback(success = true): void {
   try {
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(success ? [45] : [80, 50, 80]);
-    }
+    navigator.vibrate?.(success ? 45 : [80, 50, 80]);
   } catch {
-    // Ignore vibration errors on unsupported devices
+    /* Unsupported device. */
   }
-
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
+    const ctx = new AudioContext();
+    const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(success ? 880 : 280, ctx.currentTime);
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (success ? 0.11 : 0.25));
-    osc.connect(gain);
+    oscillator.frequency.value = success ? 880 : 280;
+    gain.gain.value = 0.08;
+    oscillator.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + (success ? 0.12 : 0.26));
+    oscillator.start();
+    oscillator.stop(ctx.currentTime + 0.12);
+    oscillator.onended = () => {
+      void ctx.close();
+    };
   } catch {
-    // Ignore audio context restrictions
+    /* Audio may require a user gesture. */
   }
 }
-
-export async function shareOrDownloadJson(payload: AnyScannerPayload, filenamePrefix: string): Promise<'shared' | 'downloaded'> {
-  const jsonString = JSON.stringify(payload, null, 2);
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const filename = `${filenamePrefix}_${stamp}.json`;
-  const blob = new Blob([jsonString], { type: 'application/json' });
-  const file = new File([blob], filename, { type: 'application/json' });
-
-  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+export async function shareOrDownloadJson(
+  payload: AnyScannerPayload,
+  prefix: string,
+): Promise<"shared" | "downloaded"> {
+  const name = `${prefix}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+  const file = new File([JSON.stringify(payload, null, 2)], name, { type: "application/json" });
+  if (navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({
-        title: filename,
-        text: 'Αρχείο συγχρονισμού POS',
-        files: [file],
-      });
-      return 'shared';
+      await navigator.share({ files: [file], title: "Αρχείο σκάνερ" });
+      return "shared";
     } catch (err) {
-      if ((err as Error)?.name === 'AbortError') {
-        throw err;
-      }
+      if (err instanceof Error && err.name === "AbortError") throw err;
     }
   }
-
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
+  a.download = name;
   a.click();
-  document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return 'downloaded';
-}
-
-export function generateSimpleQrSvg(text: string, size = 220): string {
-  // Deterministic visual matrix generator fallback when external QR libraries are unavailable
-  const modules = 25;
-  const grid: boolean[][] = Array.from({ length: modules }, () => Array(modules).fill(false));
-
-  const placeFinder = (row: number, col: number) => {
-    for (let r = -1; r <= 7; r++) {
-      for (let c = -1; c <= 7; c++) {
-        const nr = row + r;
-        const nc = col + c;
-        if (nr < 0 || nr >= modules || nc < 0 || nc >= modules) continue;
-        const inOuter = r >= 0 && r <= 6 && c >= 0 && c <= 6;
-        const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        const onBorder = r === 0 || r === 6 || c === 0 || c === 6;
-        grid[nr][nc] = inOuter && (onBorder || inInner);
-      }
-    }
-  };
-
-  placeFinder(0, 0);
-  placeFinder(0, modules - 7);
-  placeFinder(modules - 7, 0);
-
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  for (let r = 0; r < modules; r++) {
-    for (let c = 0; c < modules; c++) {
-      const inTopLeft = r < 8 && c < 8;
-      const inTopRight = r < 8 && c >= modules - 8;
-      const inBottomLeft = r >= modules - 8 && c < 8;
-      if (inTopLeft || inTopRight || inBottomLeft) continue;
-
-      const idx = r * modules + c;
-      const charCode = text.charCodeAt(idx % Math.max(1, text.length)) || 0;
-      const mixed = ((hash >>> (idx % 24)) ^ (charCode * 31 + r * 17 + c * 13)) & 1;
-      grid[r][c] = mixed === 1;
-    }
-  }
-
-  const cellSize = size / (modules + 2);
-  let rects = `<rect width="${size}" height="${size}" fill="#ffffff" rx="8"/>`;
-  for (let r = 0; r < modules; r++) {
-    for (let c = 0; c < modules; c++) {
-      if (grid[r][c]) {
-        const x = ((c + 1) * cellSize).toFixed(2);
-        const y = ((r + 1) * cellSize).toFixed(2);
-        const w = cellSize.toFixed(2);
-        rects += `<rect x="${x}" y="${y}" width="${w}" height="${w}" fill="#0f172a"/>`;
-      }
-    }
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">${rects}</svg>`;
+  return "downloaded";
 }
