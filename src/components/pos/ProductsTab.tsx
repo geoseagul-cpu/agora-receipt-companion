@@ -1,614 +1,537 @@
-import { FileUp, Plus, Trash2, X } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
-import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import React, { useState, useMemo, useRef } from 'react';
+import { Product } from '../types';
 import {
-  filterProducts,
-  formatMoney,
-  hasBarcode,
-  isLowStock,
-  matchesStock,
-  normalizeText,
-  productBarcodes,
-  round2,
-  round4,
-  stockOf,
-  stockValue,
-  supplierOptions,
-  type StockFilter,
-} from "@/lib/pos/logic";
-import { newId, updatePos, usePos } from "@/lib/pos/store";
-import { TILE_COLORS, type Product, type TileColor } from "@/lib/pos/types";
-import { parseNumber, parsePrice } from "@/lib/pos/import";
-import { ImportDialog } from "./ImportDialog";
-import { Btn, Modal, TILE_CLASS, inputClass } from "./ui";
+  Search,
+  Plus,
+  Edit2,
+  Trash2,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  AlertTriangle,
+  CheckCircle2,
+  Package,
+  Barcode,
+  ScanLine
+} from 'lucide-react';
+import { parseScannerJson } from '../utils/scannerParser';
 
-const STOCK_FILTERS: { id: StockFilter; label: string }[] = [
-  { id: "all", label: "Όλα" },
-  { id: "in", label: "Με στοκ" },
-  { id: "low", label: "Με χαμηλό στοκ" },
-  { id: "out", label: "Χωρίς στοκ" },
-];
+interface ProductsTabProps {
+  products: Product[];
+  onAddProduct: (product: Omit<Product, 'id'>) => void;
+  onUpdateProduct: (product: Product) => void;
+  onDeleteProduct: (id: string) => void;
+  onBulkUpdateStock?: (updates: { code: string; quantity: number }[], mode: 'add' | 'set') => void;
+}
 
-const ROW =
-  "grid grid-cols-[minmax(0,1fr)_5rem_7rem_7rem] items-center gap-3 px-3 md:grid-cols-[minmax(0,1fr)_minmax(0,15rem)_5rem_7rem_7rem]";
-const SHOWN = 300;
+export const ProductsTab: React.FC<ProductsTabProps> = ({
+  products,
+  onAddProduct,
+  onUpdateProduct,
+  onDeleteProduct,
+  onBulkUpdateStock
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [showLowStockOnly, setShowLowStockOnly] = useState(false);
 
-export function ProductsTab() {
-  const state = usePos();
-  const { products, categories } = state;
-  const [search, setSearch] = useState("");
-  const [stock, setStock] = useState<StockFilter>("all");
-  const [categoryId, setCategoryId] = useState("");
-  const [supplier, setSupplier] = useState("");
-  const [editing, setEditing] = useState<Product | "new" | null>(null);
-  const [importing, setImporting] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [formData, setFormData] = useState({
+    code: '',
+    barcode: '',
+    name: '',
+    category: '',
+    unit: 'ΤΕΜ',
+    price: 0,
+    costPrice: 0,
+    vatRate: 24,
+    stock: 0,
+    minStock: 0
+  });
 
-  const categoryName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
-  const sortedCategories = useMemo(
-    () => [...categories].sort((a, b) => a.name.localeCompare(b.name, "el")),
-    [categories],
-  );
-  const suppliers = useMemo(() => supplierOptions(state), [state]);
-  const value = useMemo(() => stockValue(products), [products]);
-  const counts = useMemo(
-    () =>
-      Object.fromEntries(
-        STOCK_FILTERS.map((f) => [f.id, products.filter((p) => matchesStock(p, f.id)).length]),
-      ),
-    [products],
-  );
-  const list = useMemo(
-    () => filterProducts(products, { text: search, stock, categoryId, supplier }),
-    [products, search, stock, categoryId, supplier],
-  );
-  const filtered = search !== "" || stock !== "all" || categoryId !== "" || supplier !== "";
-  const clear = () => {
-    setSearch("");
-    setStock("all");
-    setCategoryId("");
-    setSupplier("");
+  // Scanner JSON Import State
+  const scannerInputRef = useRef<HTMLInputElement>(null);
+  const [scannerStatus, setScannerStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const categories = useMemo(() => {
+    const cats = new Set(products.map(p => p.category).filter(Boolean));
+    return ['all', ...Array.from(cats)];
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    return products.filter(p => {
+      const q = searchQuery.toLowerCase().trim();
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        (p.barcode && p.barcode.toLowerCase().includes(q));
+
+      const matchesCategory = selectedCategory === 'all' || p.category === selectedCategory;
+      const matchesLowStock = !showLowStockOnly || p.stock <= (p.minStock || 0);
+
+      return matchesSearch && matchesCategory && matchesLowStock;
+    });
+  }, [products, searchQuery, selectedCategory, showLowStockOnly]);
+
+  const handleOpenAdd = () => {
+    setEditingProduct(null);
+    setFormData({
+      code: '',
+      barcode: '',
+      name: '',
+      category: 'Γενικά',
+      unit: 'ΤΕΜ',
+      price: 0,
+      costPrice: 0,
+      vatRate: 24,
+      stock: 0,
+      minStock: 5
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEdit = (product: Product) => {
+    setEditingProduct(product);
+    setFormData({
+      code: product.code,
+      barcode: product.barcode || '',
+      name: product.name,
+      category: product.category || 'Γενικά',
+      unit: product.unit || 'ΤΕΜ',
+      price: product.price,
+      costPrice: product.costPrice || 0,
+      vatRate: product.vatRate || 24,
+      stock: product.stock,
+      minStock: product.minStock || 0
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.code.trim() || !formData.name.trim()) return;
+
+    if (editingProduct) {
+      onUpdateProduct({
+        ...editingProduct,
+        ...formData
+      });
+    } else {
+      onAddProduct(formData);
+    }
+    setIsModalOpen(false);
+  };
+
+  const handleScannerFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const content = event.target?.result as string;
+        const parsed = parseScannerJson(content);
+
+        if (!parsed || parsed.type !== 'inventory') {
+          setScannerStatus({
+            type: 'error',
+            message: 'Μη έγκυρο αρχείο απογραφής. Επιλέξτε αρχείο JSON τύπου "inventory".'
+          });
+          return;
+        }
+
+        let updatedCount = 0;
+        let notFoundCodes: string[] = [];
+        const updates: { code: string; quantity: number }[] = [];
+
+        parsed.items.forEach(item => {
+          const matched = products.find(
+            p =>
+              p.code.toLowerCase() === item.code.toLowerCase() ||
+              (p.barcode && p.barcode.toLowerCase() === item.code.toLowerCase())
+          );
+
+          if (matched) {
+            updatedCount++;
+            updates.push({ code: matched.code, quantity: item.quantity });
+            if (!onBulkUpdateStock) {
+              onUpdateProduct({
+                ...matched,
+                stock: item.quantity
+              });
+            }
+          } else {
+            notFoundCodes.push(item.code);
+          }
+        });
+
+        if (onBulkUpdateStock && updates.length > 0) {
+          onBulkUpdateStock(updates, 'set');
+        }
+
+        const missingMsg =
+          notFoundCodes.length > 0
+            ? ` (Δεν βρέθηκαν ${notFoundCodes.length} κωδικοί: ${notFoundCodes.slice(0, 3).join(', ')}${notFoundCodes.length > 3 ? '...' : ''})`
+            : '';
+
+        setScannerStatus({
+          type: 'success',
+          message: `Ενημερώθηκε το απόθεμα σε ${updatedCount} είδη από απογραφή Scanner.${missingMsg}`
+        });
+      } catch (err) {
+        setScannerStatus({
+          type: 'error',
+          message: 'Σφάλμα κατά την ανάγνωση του αρχείου JSON από το Scanner.'
+        });
+      } finally {
+        if (scannerInputRef.current) {
+          scannerInputRef.current.value = '';
+        }
+      }
+    };
+    reader.readAsText(file);
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-xl font-extrabold">Όλα τα Προϊόντα</h1>
-        <Btn onClick={() => setEditing("new")}>
-          <Plus className="size-5" /> Νέο προϊόν
-        </Btn>
-        <Btn variant="outline" onClick={() => setImporting(true)}>
-          <FileUp className="size-5" /> Εισαγωγή από CSV/Excel
-        </Btn>
-      </div>
-
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Φίλτρο στοκ">
-        {STOCK_FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            aria-pressed={stock === f.id}
-            onClick={() => setStock(f.id)}
-            className={cn(
-              "h-11 rounded-xl border px-4 text-sm font-semibold transition",
-              stock === f.id
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card hover:bg-accent",
-            )}
-          >
-            {f.label} ({counts[f.id] ?? 0})
-          </button>
-        ))}
-      </div>
-
-      <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_15rem_15rem_auto]">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Αναζήτηση με όνομα ή barcode"
-          aria-label="Αναζήτηση προϊόντος"
-          className={inputClass}
-        />
-        <select
-          value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
-          aria-label="Κατηγορία"
-          className={inputClass}
-        >
-          <option value="">Όλες οι κατηγορίες</option>
-          {sortedCategories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={supplier}
-          onChange={(e) => setSupplier(e.target.value)}
-          aria-label="Προμηθευτής"
-          className={inputClass}
-        >
-          <option value="">Όλοι οι προμηθευτές</option>
-          {suppliers.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <Btn variant="ghost" className="text-destructive" disabled={!filtered} onClick={clear}>
-          Εκκαθάριση
-        </Btn>
-      </div>
-
-      <p className="text-sm text-muted-foreground">
-        {list.length} από {products.length} προϊόντα · Αξία στοκ (σε τιμές αγοράς):{" "}
-        <span className="font-bold text-foreground">{formatMoney(value)}</span>
-      </p>
-
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
-        <div
-          className={cn(
-            ROW,
-            "bg-panel py-2.5 text-xs font-bold uppercase tracking-wide text-panel-foreground",
-          )}
-        >
-          <span>Τίτλος</span>
-          <span className="hidden md:block">Κατηγορία</span>
-          <span className="text-right">Στοκ</span>
-          <span className="text-right">Μέση τιμή αγοράς</span>
-          <span className="text-right">Τιμή πώλησης</span>
+    <div className="space-y-4">
+      {/* Header & Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <div>
+          <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <Package className="w-5 h-5 text-blue-600" />
+            Διαχείριση Ειδών & Αποθήκης
+          </h2>
+          <p className="text-xs text-slate-500">
+            Σύνολο: {products.length} είδη | Εμφανίζονται: {filteredProducts.length}
+          </p>
         </div>
-        <ul className="divide-y divide-border">
-          {list.slice(0, SHOWN).map((p) => (
-            <li key={p.id}>
-              <button
-                type="button"
-                onClick={() => setEditing(p)}
-                aria-label={`Καρτέλα ${p.name}`}
-                className={cn(ROW, "min-h-14 w-full py-2 text-left hover:bg-accent")}
-              >
-                <span className="flex min-w-0 items-center gap-3">
-                  <span
-                    className={cn("size-8 shrink-0 rounded-lg", TILE_CLASS[p.color])}
-                    aria-hidden
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate font-semibold">{p.name}</span>
-                    <span className="block truncate text-sm text-muted-foreground">
-                      {p.barcode || "Χωρίς barcode"}
-                      {p.extraBarcodes?.length ? ` (+${p.extraBarcodes.length})` : ""}
-                    </span>
-                  </span>
-                </span>
-                <span className="hidden truncate text-sm text-muted-foreground md:block">
-                  {categoryName.get(p.categoryId) ?? "—"}
-                </span>
-                <span
-                  className={cn(
-                    "text-right font-semibold tabular-nums",
-                    stockOf(p) <= 0 && "text-destructive",
-                    isLowStock(p) && "text-highlight",
-                  )}
-                >
-                  {stockOf(p)}
-                </span>
-                <span className="text-right tabular-nums text-muted-foreground">
-                  {p.cost !== undefined ? formatMoney(p.cost) : "—"}
-                </span>
-                <span className="text-right font-bold tabular-nums">{formatMoney(p.price)}</span>
-              </button>
-            </li>
-          ))}
-          {list.length === 0 && (
-            <li className="p-8 text-center text-muted-foreground">Δεν βρέθηκαν προϊόντα.</li>
-          )}
-        </ul>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={scannerInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleScannerFileUpload}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={() => scannerInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 rounded-lg text-sm font-medium transition-colors"
+            title="Εισαγωγή αρχείου JSON απογραφής από Mobile Scanner"
+          >
+            <ScanLine className="w-4 h-4" />
+            <span>Απογραφή Scanner</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenAdd}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium shadow-sm transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Νέο Είδος</span>
+          </button>
+        </div>
       </div>
-      {list.length > SHOWN && (
-        <p className="text-center text-sm text-muted-foreground">
-          Εμφανίζονται τα πρώτα {SHOWN}. Χρησιμοποιήστε την αναζήτηση ή τα φίλτρα για τα υπόλοιπα.
-        </p>
+
+      {/* Scanner Status Banner */}
+      {scannerStatus && (
+        <div
+          className={`p-3 rounded-xl border flex items-center justify-between text-sm ${
+            scannerStatus.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {scannerStatus.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{scannerStatus.message}</span>
+          </div>
+          <button
+            onClick={() => setScannerStatus(null)}
+            className="text-xs font-semibold underline ml-4"
+          >
+            Κλείσιμο
+          </button>
+        </div>
       )}
 
-      {editing && (
-        <ProductCard
-          product={editing === "new" ? null : editing}
-          suppliers={suppliers}
-          onClose={() => setEditing(null)}
-        />
+      {/* Filters */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Αναζήτηση κωδικού, barcode ή περιγραφής..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+
+        <div>
+          <select
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+          >
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat === 'all' ? 'Όλες οι κατηγορίες' : cat}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <label className="flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={showLowStockOnly}
+            onChange={(e) => setShowLowStockOnly(e.target.checked)}
+            className="rounded text-blue-600 focus:ring-blue-500"
+          />
+          <span>Μόνο χαμηλό απόθεμα</span>
+        </label>
+      </div>
+
+      {/* Products Table */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
+                <th className="py-3 px-4">Κωδικός / Barcode</th>
+                <th className="py-3 px-4">Περιγραφή</th>
+                <th className="py-3 px-4">Κατηγορία</th>
+                <th className="py-3 px-4 text-right">Τιμή Πώλ.</th>
+                <th className="py-3 px-4 text-right">Απόθεμα</th>
+                <th className="py-3 px-4 text-right">Ενέργειες</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filteredProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                    Δεν βρέθηκαν προϊόντα με αυτά τα κριτήρια.
+                  </td>
+                </tr>
+              ) : (
+                filteredProducts.map((product) => {
+                  const isLow = product.stock <= (product.minStock || 0);
+                  return (
+                    <tr key={product.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="font-mono font-semibold text-slate-800">{product.code}</div>
+                        {product.barcode && (
+                          <div className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
+                            <Barcode className="w-3 h-3" />
+                            {product.barcode}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-800">{product.name}</td>
+                      <td className="py-3 px-4">
+                        <span className="inline-flex px-2 py-0.5 text-xs font-medium bg-slate-100 text-slate-700 rounded-md">
+                          {product.category || 'Γενικά'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-semibold text-slate-800">
+                        {product.price.toFixed(2)} €
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            isLow
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-emerald-100 text-emerald-700'
+                          }`}
+                        >
+                          {product.stock} {product.unit || 'ΤΕΜ'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => handleOpenEdit(product)}
+                            className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="Επεξεργασία"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => onDeleteProduct(product.id)}
+                            className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                            title="Διαγραφή"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="font-bold text-slate-800">
+                {editingProduct ? 'Επεξεργασία Είδους' : 'Προσθήκη Νέου Είδους'}
+              </h3>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-semibold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Κωδικός Είδους *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.code}
+                    onChange={(e) => setFormData({ ...formData, code: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Barcode (EAN)
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.barcode}
+                    onChange={(e) => setFormData({ ...formData, barcode: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Περιγραφή Είδους *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Κατηγορία
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.category}
+                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Μονάδα Μέτρησης
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.unit}
+                    onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Τιμή Πώλησης (€)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={formData.price}
+                    onChange={(e) =>
+                      setFormData({ ...formData, price: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Απόθεμα
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={formData.stock}
+                    onChange={(e) =>
+                      setFormData({ ...formData, stock: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Ελάχιστο Όριο
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    value={formData.minStock}
+                    onChange={(e) =>
+                      setFormData({ ...formData, minStock: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+                >
+                  Ακύρωση
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+                >
+                  Αποθήκευση
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
-      {importing && <ImportDialog onClose={() => setImporting(false)} />}
     </div>
   );
-}
-
-const CARD_TABS = [
-  { id: "summary", label: "Συνοπτικά" },
-  { id: "prices", label: "Τιμές Προϊόντος" },
-  { id: "stock", label: "Στοκ" },
-  { id: "barcodes", label: "Barcodes" },
-  { id: "suppliers", label: "Προμηθευτές" },
-] as const;
-type CardTab = (typeof CARD_TABS)[number]["id"];
-
-/** A field with the explanation the owner asked to keep under it. */
-function Row({ label, help, children }: { label: string; help: string; children: ReactNode }) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-sm font-semibold">{label}</span>
-      {children}
-      <span className="mt-1 block text-sm text-muted-foreground">{help}</span>
-    </label>
-  );
-}
-
-function Chips({
-  items,
-  onRemove,
-  mainFirst = false,
-}: {
-  items: string[];
-  onRemove: (item: string) => void;
-  mainFirst?: boolean;
-}) {
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">Κανένα ακόμα.</p>;
-  return (
-    <ul className="flex flex-wrap gap-2">
-      {items.map((item, i) => (
-        <li
-          key={item}
-          className="flex items-center gap-1 rounded-xl bg-muted py-1 pl-3 pr-1 font-semibold"
-        >
-          <span className="tabular-nums">{item}</span>
-          {mainFirst && i === 0 && items.length > 1 && (
-            <span className="text-xs font-normal text-muted-foreground">(κύριο)</span>
-          )}
-          <Btn
-            variant="ghost"
-            size="icon"
-            className="size-9 text-destructive"
-            aria-label={`Αφαίρεση ${item}`}
-            onClick={() => onRemove(item)}
-          >
-            <X className="size-4" />
-          </Btn>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const decimalText = (n: number | undefined) => (n === undefined ? "" : String(n).replace(".", ","));
-
-function ProductCard({
-  product,
-  suppliers: supplierNames,
-  onClose,
-}: {
-  product: Product | null;
-  suppliers: string[];
-  onClose: () => void;
-}) {
-  const { categories, products } = usePos();
-  const [tab, setTab] = useState<CardTab>("summary");
-  const [name, setName] = useState(product?.name ?? "");
-  const [category, setCategory] = useState(
-    categories.find((c) => c.id === product?.categoryId)?.name ?? "",
-  );
-  const [color, setColor] = useState<TileColor>(product?.color ?? "blue");
-  const [price, setPrice] = useState(decimalText(product?.price));
-  const [cost, setCost] = useState(decimalText(product?.cost));
-  const [stock, setStock] = useState(product ? String(stockOf(product)) : "0");
-  const [lowStock, setLowStock] = useState(decimalText(product?.lowStock));
-  const [targetStock, setTargetStock] = useState(decimalText(product?.targetStock));
-  const [codes, setCodes] = useState(product ? productBarcodes(product) : []);
-  const [codeDraft, setCodeDraft] = useState("");
-  const [suppliers, setSuppliers] = useState(product?.suppliers ?? []);
-  const [supplierDraft, setSupplierDraft] = useState("");
-
-  const withDraft = (list: string[], draft: string) => {
-    const clean = draft.trim();
-    const known = list.some((item) => normalizeText(item) === normalizeText(clean));
-    return clean && !known ? [...list, clean] : list;
-  };
-  const addCode = () => {
-    setCodes(withDraft(codes, codeDraft));
-    setCodeDraft("");
-  };
-  const addSupplier = () => {
-    setSuppliers(withDraft(suppliers, supplierDraft));
-    setSupplierDraft("");
-  };
-  const onEnter = (add: () => void) => (e: React.KeyboardEvent) => {
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    add();
-  };
-
-  const fail = (where: CardTab, message: string) => {
-    setTab(where);
-    toast.error(message);
-  };
-  const optional = (text: string) => (text.trim() ? parseNumber({ text, value: text }) : undefined);
-
-  const save = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanName = name.trim();
-    const catName = category.trim();
-    const amount = parsePrice({ text: price, value: price });
-    const bought = cost.trim() ? parsePrice({ text: cost, value: cost }) : undefined;
-    const units = optional(stock) ?? 0;
-    const low = optional(lowStock);
-    const target = optional(targetStock);
-    const allCodes = withDraft(codes, codeDraft);
-    const allSuppliers = withDraft(suppliers, supplierDraft);
-
-    if (!cleanName) return fail("summary", "Γράψτε τον τίτλο του προϊόντος.");
-    if (!catName) return fail("summary", "Διαλέξτε ή γράψτε μια κατηγορία.");
-    if (amount === null) return fail("prices", "Η τιμή πώλησης δεν είναι έγκυρη.");
-    if (bought === null) return fail("prices", "Η τιμή αγοράς δεν είναι έγκυρη.");
-    if (units === null) return fail("stock", "Το στοκ δεν είναι έγκυρο.");
-    if (low === null || (low ?? 0) < 0)
-      return fail("stock", "Το όριο χαμηλού στοκ δεν είναι έγκυρο.");
-    if (target === null || (target ?? 0) < 0)
-      return fail("stock", "Το επιθυμητό στοκ δεν είναι έγκυρο.");
-    const taken = allCodes.find((code) =>
-      products.some((p) => p.id !== product?.id && hasBarcode(p, code)),
-    );
-    if (taken) return fail("barcodes", `Το barcode ${taken} ανήκει ήδη σε άλλο προϊόν.`);
-
-    updatePos((s) => {
-      let cats = s.categories;
-      let cat = cats.find((c) => normalizeText(c.name) === normalizeText(catName));
-      if (!cat) {
-        cat = { id: newId(), name: catName };
-        cats = [...cats, cat];
-      }
-      const next: Product = {
-        id: product?.id ?? newId(),
-        name: cleanName,
-        barcode: allCodes[0] ?? "",
-        ...(allCodes.length > 1 ? { extraBarcodes: allCodes.slice(1) } : {}),
-        price: round2(amount),
-        stock: units,
-        ...(bought !== undefined ? { cost: round4(bought) } : {}),
-        ...(low !== undefined ? { lowStock: low } : {}),
-        ...(target !== undefined ? { targetStock: target } : {}),
-        ...(allSuppliers.length ? { suppliers: allSuppliers } : {}),
-        categoryId: cat.id,
-        color,
-      };
-      return {
-        ...s,
-        categories: cats,
-        products: product
-          ? s.products.map((p) => (p.id === product.id ? next : p))
-          : [...s.products, next],
-      };
-    });
-    toast.success(product ? "Το προϊόν ενημερώθηκε." : "Το προϊόν προστέθηκε.");
-    onClose();
-  };
-
-  const remove = () => {
-    if (!product || !window.confirm(`Διαγραφή του «${product.name}»;`)) return;
-    updatePos((s) => ({ ...s, products: s.products.filter((x) => x.id !== product.id) }));
-    toast.success("Το προϊόν διαγράφηκε.");
-    onClose();
-  };
-
-  return (
-    <Modal title={product ? "Καρτέλα Προϊόντος" : "Νέο Προϊόν"} onClose={onClose} wide>
-      <form onSubmit={save} className="space-y-4">
-        <div role="tablist" className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
-          {CARD_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                "h-11 shrink-0 rounded-xl px-4 text-sm font-semibold transition",
-                tab === t.id ? "bg-primary text-primary-foreground" : "bg-muted hover:bg-accent",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="min-h-72 space-y-4">
-          {tab === "summary" && (
-            <>
-              <Row label="Τίτλος" help="Το όνομα που εμφανίζεται στο ταμείο και στην απόδειξη.">
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className={inputClass}
-                  autoFocus={!product}
-                />
-              </Row>
-              <Row
-                label="Κατηγορία"
-                help="Διαλέξτε μια από τις κατηγορίες του καταστήματος ή γράψτε νέα."
-              >
-                <input
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  list="pos-categories"
-                  className={inputClass}
-                />
-                <datalist id="pos-categories">
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.name} />
-                  ))}
-                </datalist>
-              </Row>
-              <div>
-                <span className="mb-1.5 block text-sm font-semibold">Χρώμα κουμπιού</span>
-                <div className="flex flex-wrap gap-2">
-                  {TILE_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      aria-label={`Χρώμα ${c}`}
-                      aria-pressed={color === c}
-                      onClick={() => setColor(c)}
-                      className={cn(
-                        "size-11 rounded-xl ring-offset-2 ring-offset-card transition",
-                        TILE_CLASS[c],
-                        color === c && "ring-4 ring-foreground",
-                      )}
-                    />
-                  ))}
-                </div>
-                <span className="mt-1 block text-sm text-muted-foreground">
-                  Το χρώμα του προϊόντος όταν μπαίνει σε γρήγορο κουμπί του ταμείου.
-                </span>
-              </div>
-            </>
-          )}
-
-          {tab === "prices" && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Row label="Τιμή πώλησης (€)" help="Η τιμή που πληρώνει ο πελάτης, μαζί με τον ΦΠΑ.">
-                <input
-                  value={price}
-                  onChange={(e) => setPrice(e.target.value)}
-                  inputMode="decimal"
-                  placeholder="0,00"
-                  className={inputClass}
-                />
-              </Row>
-              <Row
-                label="Μέση τιμή αγοράς (€)"
-                help="Τι κοστίζει ένα τεμάχιο από τον προμηθευτή. Με αυτήν υπολογίζεται η αξία του στοκ."
-              >
-                <input
-                  value={cost}
-                  onChange={(e) => setCost(e.target.value)}
-                  inputMode="decimal"
-                  placeholder="0,0000"
-                  className={inputClass}
-                />
-              </Row>
-            </div>
-          )}
-
-          {tab === "stock" && (
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Row
-                label="Τρέχον στοκ"
-                help="Τα τεμάχια που υπάρχουν τώρα. Μειώνεται μόνο του με κάθε πώληση."
-              >
-                <input
-                  value={stock}
-                  onChange={(e) => setStock(e.target.value)}
-                  inputMode="text"
-                  className={inputClass}
-                />
-              </Row>
-              <Row
-                label="Όριο χαμηλού στοκ"
-                help="Όταν το στοκ πέσει σε αυτό ή πιο κάτω, το προϊόν εμφανίζεται στα «Με χαμηλό στοκ»."
-              >
-                <input
-                  value={lowStock}
-                  onChange={(e) => setLowStock(e.target.value)}
-                  inputMode="numeric"
-                  placeholder="—"
-                  className={inputClass}
-                />
-              </Row>
-              <Row
-                label="Επιθυμητό στοκ"
-                help="Πόσα τεμάχια θέλετε να έχετε στο ράφι. Θα χρησιμεύσει στις παραγγελίες."
-              >
-                <input
-                  value={targetStock}
-                  onChange={(e) => setTargetStock(e.target.value)}
-                  inputMode="numeric"
-                  placeholder="—"
-                  className={inputClass}
-                />
-              </Row>
-            </div>
-          )}
-
-          {tab === "barcodes" && (
-            <>
-              <Row
-                label="Νέο barcode"
-                help="Σκανάρετε ή πληκτρολογήστε. Ένα προϊόν μπορεί να έχει πολλά barcodes και όλα σκανάρονται στο ταμείο."
-              >
-                <span className="flex gap-2">
-                  <input
-                    value={codeDraft}
-                    onChange={(e) => setCodeDraft(e.target.value)}
-                    onKeyDown={onEnter(addCode)}
-                    inputMode="numeric"
-                    aria-label="Νέο barcode"
-                    className={inputClass}
-                  />
-                  <Btn variant="outline" onClick={addCode}>
-                    Προσθήκη
-                  </Btn>
-                </span>
-              </Row>
-              <Chips
-                mainFirst
-                items={codes}
-                onRemove={(c) => setCodes(codes.filter((x) => x !== c))}
-              />
-            </>
-          )}
-
-          {tab === "suppliers" && (
-            <>
-              <Row
-                label="Νέος προμηθευτής"
-                help="Οι προμηθευτές που φέρνουν αυτό το προϊόν. Χρησιμεύουν στο φίλτρο της λίστας και αργότερα στις παραγγελίες."
-              >
-                <span className="flex gap-2">
-                  <input
-                    value={supplierDraft}
-                    onChange={(e) => setSupplierDraft(e.target.value)}
-                    onKeyDown={onEnter(addSupplier)}
-                    list="pos-suppliers"
-                    aria-label="Νέος προμηθευτής"
-                    className={inputClass}
-                  />
-                  <Btn variant="outline" onClick={addSupplier}>
-                    Προσθήκη
-                  </Btn>
-                </span>
-                <datalist id="pos-suppliers">
-                  {supplierNames.map((n) => (
-                    <option key={n} value={n} />
-                  ))}
-                </datalist>
-              </Row>
-              <Chips
-                items={suppliers}
-                onRemove={(n) => setSuppliers(suppliers.filter((x) => x !== n))}
-              />
-            </>
-          )}
-        </div>
-
-        <div className="flex gap-2 border-t border-border pt-4">
-          {product && (
-            <Btn variant="outline" className="text-destructive" onClick={remove}>
-              <Trash2 className="size-5" /> Διαγραφή
-            </Btn>
-          )}
-          <Btn variant="outline" className="ml-auto" onClick={onClose}>
-            Επιστροφή
-          </Btn>
-          <Btn type="submit">Αποθήκευση</Btn>
-        </div>
-      </form>
-    </Modal>
-  );
-}
+};
