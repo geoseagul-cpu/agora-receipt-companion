@@ -90,7 +90,14 @@ export function isProductCatalogPayload(value: unknown): value is ProductCatalog
   });
 }
 export function parseScannerJson(raw: string): AnyScannerPayload {
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      "Το αρχείο δεν είναι αρχείο σάρωσης. Διαλέξτε το αρχείο .json που έστειλε το κινητό (όχι αρχείο CSV).",
+    );
+  }
   if (isScannerTransferPayload(parsed) || isProductCatalogPayload(parsed)) return parsed;
   // Accept exports from the previously uploaded modal, using one canonical format internally.
   const old = record(parsed);
@@ -111,7 +118,9 @@ export function parseScannerJson(raw: string): AnyScannerPayload {
     };
     if (isScannerTransferPayload(normalized)) return normalized;
   }
-  throw new Error("Μη έγκυρο αρχείο σκάνερ. Ελέγξτε τον τύπο και τις ποσότητες.");
+  throw new Error(
+    "Μη έγκυρο αρχείο σάρωσης. Ελέγξτε ότι είναι το αρχείο .json του κουμπιού «Εξαγωγή / αποστολή» του σκάνερ και ότι οι ποσότητες είναι σωστές.",
+  );
 }
 export function catalogForScanner(products: Product[]): ProductCatalogPayload {
   return {
@@ -174,29 +183,98 @@ export function mergeScannerReceiving(
   }
   return next;
 }
-export function triggerScanFeedback(success = true): void {
+
+/* ------------------------------------------------------------------ */
+/* Sound and vibration feedback                                        */
+/* ------------------------------------------------------------------ */
+
+export type ScanFeedbackKind = "success" | "duplicate" | "unknown";
+
+/** One shared audio context: browsers allow sound only after a tap, so we create it once. */
+let sharedAudio: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
   try {
-    navigator.vibrate?.(success ? 45 : [80, 50, 80]);
+    if (!sharedAudio || sharedAudio.state === "closed") sharedAudio = new AudioContext();
+    return sharedAudio;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Call this from a tap/click handler (for example the button that opens the camera).
+ * Android Chrome blocks sound until the user has touched the page.
+ */
+export function unlockScanAudio(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    // Almost silent tick, so the browser counts audio as started by the user's tap.
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    oscillator.connect(gain);
+    gain.connect(ctx.destination);
+    oscillator.start();
+    oscillator.stop(ctx.currentTime + 0.02);
+  } catch {
+    /* Audio is not available on this device. */
+  }
+}
+
+function playBeep(
+  ctx: AudioContext,
+  frequency: number,
+  startAt: number,
+  duration: number,
+  volume: number,
+): void {
+  const oscillator = ctx.createOscillator();
+  const gain = ctx.createGain();
+  oscillator.type = "square";
+  oscillator.frequency.value = frequency;
+  gain.gain.setValueAtTime(0.0001, startAt);
+  gain.gain.exponentialRampToValueAtTime(volume, startAt + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+  oscillator.connect(gain);
+  gain.connect(ctx.destination);
+  oscillator.start(startAt);
+  oscillator.stop(startAt + duration + 0.02);
+}
+
+/**
+ * Success: one short high beep. Duplicate: one lower beep.
+ * Unknown barcode: two low beeps. A boolean is still accepted (true = success, false = unknown).
+ */
+export function triggerScanFeedback(kind: ScanFeedbackKind | boolean = "success"): void {
+  const type: ScanFeedbackKind = kind === true ? "success" : kind === false ? "unknown" : kind;
+  try {
+    navigator.vibrate?.(
+      type === "success" ? 60 : type === "duplicate" ? [40, 40, 40] : [90, 50, 90],
+    );
   } catch {
     /* Unsupported device. */
   }
   try {
-    const ctx = new AudioContext();
-    const oscillator = ctx.createOscillator();
-    const gain = ctx.createGain();
-    oscillator.frequency.value = success ? 880 : 280;
-    gain.gain.value = 0.08;
-    oscillator.connect(gain);
-    gain.connect(ctx.destination);
-    oscillator.start();
-    oscillator.stop(ctx.currentTime + 0.12);
-    oscillator.onended = () => {
-      void ctx.close();
-    };
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    if (type === "success") {
+      playBeep(ctx, 1000, now, 0.14, 0.6);
+    } else if (type === "duplicate") {
+      playBeep(ctx, 600, now, 0.2, 0.6);
+    } else {
+      playBeep(ctx, 300, now, 0.16, 0.6);
+      playBeep(ctx, 300, now + 0.26, 0.16, 0.6);
+    }
   } catch {
-    /* Audio may require a user gesture. */
+    /* Audio may be blocked until the user taps the page. */
   }
 }
+
 export async function shareOrDownloadJson(
   payload: AnyScannerPayload,
   prefix: string,
