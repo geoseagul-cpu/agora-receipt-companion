@@ -53,6 +53,7 @@ import type { CartLine, Product, QuickGroup } from "@/lib/pos/types";
 import { parsePrice } from "@/lib/pos/import";
 import { Btn, Field, Modal, NumPad, TILE_EDGE, inputClass } from "./ui";
 import { DeliveryModal, FindProductModal, SideDrawer, StockTakeModal } from "./QuickTools";
+import { QuickGroupsModal } from "./QuickGroupsModal";
 import { TillModal } from "./TillModal";
 import { PastTransactionsModal } from "./PastTransactions";
 import { CloseShiftModal, StartShiftGate } from "./Shift";
@@ -68,6 +69,7 @@ type ModalKind =
   | "find"
   | "delivery"
   | "count"
+  | "groups"
   | "past";
 
 /** Thousands of tiles at once make a tablet stutter; the rest are found by search. */
@@ -733,11 +735,16 @@ export function SaleScreen() {
       {modal === "past" && <PastTransactionsModal onClose={() => setModal(null)} />}
       {live && !state.shift && modal !== "z" && <StartShiftGate />}
       {modal === "menu" && (
-        <SideDrawer onClose={() => setModal(null)} onCount={() => setModal("count")} />
+        <SideDrawer
+          onClose={() => setModal(null)}
+          onCount={() => setModal("count")}
+          onGroups={() => setModal("groups")}
+        />
       )}
       {modal === "find" && <FindProductModal onClose={() => setModal(null)} onPick={add} />}
       {modal === "delivery" && <DeliveryModal onClose={() => setModal(null)} />}
       {modal === "count" && <StockTakeModal onClose={() => setModal(null)} />}
+      {modal === "groups" && <QuickGroupsModal onClose={() => setModal(null)} />}
       {modal === "cash" && (
         <CashModal
           total={total}

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ClipboardList, Warehouse, X } from "lucide-react";
+import { ClipboardList, Layers, Warehouse, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -92,8 +92,16 @@ export function PartyInput({
 const drawerItem =
   "flex h-16 w-full items-center gap-3 rounded-xl px-4 text-left text-lg font-bold transition hover:bg-primary-foreground/15 active:bg-primary-foreground/15";
 
-/** The menu behind the shop's name: stock take and the way to the back office. */
-export function SideDrawer({ onClose, onCount }: { onClose: () => void; onCount: () => void }) {
+/** The menu behind the shop's name: stock take, the way to the back office and the shortcuts. */
+export function SideDrawer({
+  onClose,
+  onCount,
+  onGroups,
+}: {
+  onClose: () => void;
+  onCount: () => void;
+  onGroups: () => void;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -128,6 +136,9 @@ export function SideDrawer({ onClose, onCount }: { onClose: () => void; onCount:
         <Link to="/admin" className={drawerItem}>
           <Warehouse className="size-6" /> Back Office
         </Link>
+        <button type="button" className={drawerItem} onClick={onGroups}>
+          <Layers className="size-6" /> Διαχείριση συντομεύσεων
+        </button>
       </nav>
     </div>
   );
