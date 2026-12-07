@@ -140,6 +140,15 @@ export function SaleScreen() {
   const [removing, setRemoving] = useState(false);
   const categories = state.quickGroups;
 
+  const parsedGiven = useMemo(() => {
+    if (total <= 0 || !entry) return null;
+    return parseTypedAmount(entry);
+  }, [total, entry]);
+
+  const isLiveTender = parsedGiven !== null;
+  const liveChange = isLiveTender ? calcChange(total, parsedGiven) : 0;
+  const hasEnoughTender = isLiveTender && parsedGiven >= total;
+
   const picking = query !== "" || category !== null;
   const visible = useMemo(() => {
     const q = normalizeText(query);
@@ -615,7 +624,7 @@ export function SaleScreen() {
           <div className="flex min-h-64 flex-1 flex-col overflow-hidden rounded-2xl bg-card shadow-soft">
             <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
               <span className="text-[11px] font-semibold leading-tight tracking-wider text-muted-foreground">
-                ΠΟΣΟΤΗΤΑ Ή ΕΛΑΒΑ
+                {total > 0 && entry ? "ΕΛΑΒΑ (€)" : "ΠΟΣΟΤΗΤΑ Ή ΕΛΑΒΑ"}
               </span>
               <span
                 className={cn(
@@ -667,13 +676,30 @@ export function SaleScreen() {
               </span>
               <span className="tabular-nums">{formatMoney(last?.total ?? 0)}</span>
             </button>
-            {last && (
+            {isLiveTender ? (
               <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-right text-xs font-semibold tabular-nums text-muted-foreground">
                 <dt>ΕΛΑΒΑ</dt>
-                <dd>{formatMoney(last.cashGiven ?? last.total)}</dd>
+                <dd className="text-primary">{formatMoney(parsedGiven)}</dd>
                 <dt>ΡΕΣΤΑ</dt>
-                <dd>{formatMoney(last.change ?? 0)}</dd>
+                <dd
+                  className={cn(
+                    hasEnoughTender
+                      ? "font-extrabold text-emerald-600 dark:text-emerald-400"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {hasEnoughTender ? formatMoney(liveChange) : "0,00 €"}
+                </dd>
               </dl>
+            ) : (
+              last && (
+                <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-right text-xs font-semibold tabular-nums text-muted-foreground">
+                  <dt>ΕΛΑΒΑ</dt>
+                  <dd>{formatMoney(last.cashGiven ?? last.total)}</dd>
+                  <dt>ΡΕΣΤΑ</dt>
+                  <dd>{formatMoney(last.change ?? 0)}</dd>
+                </dl>
+              )
             )}
           </div>
 
