@@ -53,11 +53,15 @@ export function ScannerTransferTools({
           if (!file) return;
           try {
             const p = parseScannerJson(await file.text());
+            if (p.type === "products")
+              throw new Error(
+                "Αυτό είναι αρχείο προϊόντων και όχι αρχείο σάρωσης. Διαλέξτε το αρχείο .json από το κουμπί «Εξαγωγή / αποστολή» του σκάνερ.",
+              );
             if (p.type !== mode)
               throw new Error(
                 mode === "stocktake"
-                  ? "Απαιτείται αρχείο απογραφής."
-                  : "Απαιτείται αρχείο παραλαβής.",
+                  ? "Επιλέξατε αρχείο παραλαβής. Εδώ χρειάζεται αρχείο απογραφής."
+                  : "Επιλέξατε αρχείο απογραφής. Εδώ χρειάζεται αρχείο παραλαβής.",
               );
             preview(p);
           } catch (err) {

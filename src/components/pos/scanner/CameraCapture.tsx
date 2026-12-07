@@ -1,6 +1,7 @@
 import { Camera, CameraOff, Flashlight } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Html5Qrcode } from "html5-qrcode";
+import { unlockScanAudio } from "@/lib/pos/scannerSync";
 import { Btn } from "../ui";
 
 export function CameraCapture({ onScan }: { onScan: (code: string) => void }) {
@@ -44,6 +45,8 @@ export function CameraCapture({ onScan }: { onScan: (code: string) => void }) {
     };
   }, []);
   const start = async () => {
+    // This runs inside the tap on the camera button, so the browser allows us to unlock sound now.
+    unlockScanAudio();
     if (busy || active) return;
     setBusy(true);
     setError("");
