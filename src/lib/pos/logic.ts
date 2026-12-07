@@ -12,6 +12,7 @@ import {
   type PosState,
   type Product,
   type QuickGroup,
+  type TileColor,
   type Receipt,
   type Shift,
   type ZReport,
@@ -727,6 +728,52 @@ export function addToQuickGroup(state: PosState, groupId: string, productId: str
 /** Takes the product off the button only; the product itself stays in the shop's list. */
 export const removeFromQuickGroup = (state: PosState, groupId: string, productId: string) =>
   mapGroup(state, groupId, (ids) => ids.filter((id) => id !== productId));
+
+/** Makes a new bottom-row button with no products yet; the name must not be empty. */
+export function createQuickGroup(
+  state: PosState,
+  name: string,
+  color: TileColor,
+  makeId: () => string,
+): PosState {
+  const clean = name.trim();
+  if (!clean) throw new Error("Γράψτε το όνομα της συντόμευσης.");
+  const group: QuickGroup = { id: makeId(), name: clean, color, productIds: [] };
+  return { ...state, quickGroups: [...state.quickGroups, group] };
+}
+
+/** Changes the name and/or the colour of a button; its products stay as they are. */
+export function updateQuickGroup(
+  state: PosState,
+  groupId: string,
+  data: { name?: string; color?: TileColor },
+): PosState {
+  const name = data.name === undefined ? undefined : data.name.trim();
+  if (name === "") throw new Error("Γράψτε το όνομα της συντόμευσης.");
+  return {
+    ...state,
+    quickGroups: state.quickGroups.map((g) =>
+      g.id === groupId
+        ? { ...g, name: name ?? g.name, color: data.color ?? g.color }
+        : g,
+    ),
+  };
+}
+
+/** Removes a button only; its products stay in the shop's list. */
+export const deleteQuickGroup = (state: PosState, groupId: string): PosState => ({
+  ...state,
+  quickGroups: state.quickGroups.filter((g) => g.id !== groupId),
+});
+
+/** Puts the buttons in the given order; any button not listed goes to the end, none is lost. */
+export function reorderQuickGroups(state: PosState, groupIds: string[]): PosState {
+  const byId = new Map(state.quickGroups.map((g) => [g.id, g]));
+  const ordered = groupIds.flatMap((id) => byId.get(id) ?? []);
+  const listed = new Set(groupIds);
+  const rest = state.quickGroups.filter((g) => !listed.has(g.id));
+  return { ...state, quickGroups: [...ordered, ...rest] };
+}
 
 /** A new product without barcode, made straight from the sale screen and placed under a button. */
 export function createQuickProduct(
