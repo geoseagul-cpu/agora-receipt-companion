@@ -20,9 +20,10 @@ import {
   supplierOptions,
 } from "@/lib/pos/logic";
 import { updatePos, usePos } from "@/lib/pos/store";
-import type { Delivery } from "@/lib/pos/types";
+import type { Delivery, SupplyDoc } from "@/lib/pos/types";
 import { cn } from "@/lib/utils";
 import { Btn, Field, Modal, downloadCsv, inputClass } from "../../ui";
+import { ConfirmSaveModal, SupplyDocEditModal } from "../SupplyDocEditModal";
 import {
   DOC_TYPE_LABEL,
   ENVIRONMENT_LABEL,
@@ -80,6 +81,7 @@ export function DocumentsView() {
   // Modals
   const [selectedDoc, setSelectedDoc] = useState<UnifiedDoc | null>(null);
   const [editingDelivery, setEditingDelivery] = useState<Delivery | null>(null);
+  const [editingSupplyDoc, setEditingSupplyDoc] = useState<SupplyDoc | null>(null);
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -412,6 +414,19 @@ export function DocumentsView() {
                           <Pencil className="size-5" />
                         </Btn>
                       )}
+                      {d.rawRef.kind === "supplyDoc" && !d.isVoided && (
+                        <Btn
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Διόρθωση παραστατικού"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (d.rawRef.kind === "supplyDoc") setEditingSupplyDoc(d.rawRef.item);
+                          }}
+                        >
+                          <Pencil className="size-5" />
+                        </Btn>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -446,10 +461,17 @@ export function DocumentsView() {
             setSelectedDoc(null);
             setEditingDelivery(d);
           }}
+          onEditSupplyDoc={(d) => {
+            setSelectedDoc(null);
+            setEditingSupplyDoc(d);
+          }}
         />
       )}
       {editingDelivery && (
         <DeliveryEditModal delivery={editingDelivery} onClose={() => setEditingDelivery(null)} />
+      )}
+      {editingSupplyDoc && (
+        <SupplyDocEditModal doc={editingSupplyDoc} onClose={() => setEditingSupplyDoc(null)} />
       )}
     </div>
   );
@@ -497,10 +519,12 @@ function DocDetailModal({
   doc,
   onClose,
   onEditDelivery,
+  onEditSupplyDoc,
 }: {
   doc: UnifiedDoc;
   onClose: () => void;
   onEditDelivery: (d: Delivery) => void;
+  onEditSupplyDoc: (d: SupplyDoc) => void;
 }) {
   const state = usePos();
   const lines = doc.hasLines ? docLines(doc, state) : [];
@@ -587,6 +611,16 @@ function DocDetailModal({
               <Pencil className="size-4" /> Διόρθωση
             </Btn>
           )}
+          {doc.rawRef.kind === "supplyDoc" && !doc.isVoided && (
+            <Btn
+              variant="outline"
+              onClick={() => {
+                if (doc.rawRef.kind === "supplyDoc") onEditSupplyDoc(doc.rawRef.item);
+              }}
+            >
+              <Pencil className="size-4" /> Διόρθωση
+            </Btn>
+          )}
           <Btn onClick={onClose}>Κλείσιμο</Btn>
         </div>
       </div>
@@ -598,6 +632,7 @@ function DocDetailModal({
  * Corrects a Quick Receive written in a hurry at the till: supplier, invoice number,
  * amount and note. Its date, time and shift stay as they were. The amount cannot change
  * once the shift has closed, because the drawer count for that shift is already filed.
+ * Saving asks for a confirmation first.
  */
 function DeliveryEditModal({ delivery, onClose }: { delivery: Delivery; onClose: () => void }) {
   const state = usePos();
@@ -609,18 +644,40 @@ function DeliveryEditModal({ delivery, onClose }: { delivery: Delivery; onClose:
   const [amount, setAmount] = useState(String(delivery.paid).replace(".", ","));
   const [note, setNote] = useState(delivery.note ?? "");
   const [error, setError] = useState("");
+  const [confirming, setConfirming] = useState(false);
 
   const options = useMemo(() => supplierOptions(state), [state]);
 
-  const save = () => {
+  /** Checks what was typed; returns the clean values, or null after showing the problem. */
+  const check = (): { name: string; paid: number } | null => {
     const name = supplier.trim();
-    if (!name) return setError("Γράψτε τον προμηθευτή.");
+    if (!name) {
+      setError("Γράψτε τον προμηθευτή.");
+      return null;
+    }
     let paid = delivery.paid;
     if (!amountLocked) {
       const parsed = parseAmountText(amount);
-      if (parsed === null || !(parsed > 0)) return setError("Γράψτε ένα έγκυρο ποσό, π.χ. 12,50.");
+      if (parsed === null || !(parsed > 0)) {
+        setError("Γράψτε ένα έγκυρο ποσό, π.χ. 12,50.");
+        return null;
+      }
       paid = round2(parsed);
     }
+    return { name, paid };
+  };
+
+  const askToSave = () => {
+    if (check()) setConfirming(true);
+  };
+
+  const commit = () => {
+    const checked = check();
+    if (!checked) {
+      setConfirming(false);
+      return;
+    }
+    const { name, paid } = checked;
     const number = docNumber.trim();
     const comment = note.trim();
     const reason = ["Παραλαβή", number && `παρ. ${number}`, comment].filter(Boolean).join(" · ");
@@ -655,79 +712,89 @@ function DeliveryEditModal({ delivery, onClose }: { delivery: Delivery; onClose:
   };
 
   return (
-    <Modal title="Διόρθωση Γρήγορης Παραλαβής" onClose={onClose}>
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Η ημερομηνία, η ώρα και η βάρδια ({formatDate(delivery.createdAt)}{" "}
-          {formatTime(delivery.createdAt)}) δεν αλλάζουν.
-        </p>
-
-        <Field label="Προμηθευτής">
-          <input
-            type="text"
-            list="accounting-suppliers"
-            value={supplier}
-            onChange={(e) => {
-              setSupplier(e.target.value);
-              setError("");
-            }}
-            className={inputClass}
-          />
-          <datalist id="accounting-suppliers">
-            {options.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-        </Field>
-
-        <Field label="Αριθμός τιμολογίου">
-          <input
-            type="text"
-            value={docNumber}
-            onChange={(e) => setDocNumber(e.target.value)}
-            className={inputClass}
-          />
-        </Field>
-
-        <Field label="Ποσό που πληρώθηκε (€)">
-          <input
-            type="text"
-            inputMode="decimal"
-            value={amount}
-            disabled={amountLocked}
-            onChange={(e) => {
-              setAmount(e.target.value);
-              setError("");
-            }}
-            className={cn(inputClass, amountLocked && "opacity-60")}
-          />
-        </Field>
-        {amountLocked && (
-          <p className="-mt-2 text-xs text-muted-foreground">
-            {delivery.paid > 0
-              ? "Το ποσό δεν αλλάζει, γιατί η βάρδια έχει κλείσει ή η πληρωμή έχει ακυρωθεί."
-              : "Δεν έγινε πληρωμή από το ταμείο, άρα δεν υπάρχει ποσό να διορθωθεί."}
+    <>
+      <Modal title="Διόρθωση Γρήγορης Παραλαβής" onClose={onClose}>
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Η ημερομηνία, η ώρα και η βάρδια ({formatDate(delivery.createdAt)}{" "}
+            {formatTime(delivery.createdAt)}) δεν αλλάζουν.
           </p>
-        )}
 
-        <Field label="Σχόλια">
-          <input
-            type="text"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            className={inputClass}
-          />
-        </Field>
+          <Field label="Προμηθευτής">
+            <input
+              type="text"
+              list="accounting-suppliers"
+              value={supplier}
+              onChange={(e) => {
+                setSupplier(e.target.value);
+                setError("");
+              }}
+              className={inputClass}
+            />
+            <datalist id="accounting-suppliers">
+              {options.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </Field>
 
-        {error && <p className="text-sm font-semibold text-destructive">{error}</p>}
+          <Field label="Αριθμός τιμολογίου">
+            <input
+              type="text"
+              value={docNumber}
+              onChange={(e) => setDocNumber(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
 
-        <div className="flex justify-end gap-2">
-          <Btn variant="outline" onClick={onClose}>
-            Άκυρο
-          </Btn>
-          <Btn onClick={save}>Αποθήκευση αλλαγών</Btn>
+          <Field label="Ποσό που πληρώθηκε (€)">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={amount}
+              disabled={amountLocked}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setError("");
+              }}
+              className={cn(inputClass, amountLocked && "opacity-60")}
+            />
+          </Field>
+          {amountLocked && (
+            <p className="-mt-2 text-xs text-muted-foreground">
+              {delivery.paid > 0
+                ? "Το ποσό δεν αλλάζει, γιατί η βάρδια έχει κλείσει ή η πληρωμή έχει ακυρωθεί."
+                : "Δεν έγινε πληρωμή από το ταμείο, άρα δεν υπάρχει ποσό να διορθωθεί."}
+            </p>
+          )}
+
+          <Field label="Σχόλια">
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+
+          {error && <p className="text-sm font-semibold text-destructive">{error}</p>}
+
+          <div className="flex justify-end gap-2">
+            <Btn variant="outline" onClick={onClose}>
+              Άκυρο
+            </Btn>
+            <Btn onClick={askToSave}>Αποθήκευση αλλαγών</Btn>
+          </div>
         </div>
-      </div>
-    </Modal>
+      </Modal>
+
+      {confirming && (
+        <ConfirmSaveModal
+          message="Είστε σίγουροι για την αποθήκευση των αλλαγών στη Γρήγορη Παραλαβή;"
+          onConfirm={commit}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </>
   );
 }
