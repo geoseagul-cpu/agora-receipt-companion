@@ -22,15 +22,49 @@ import { Btn, Modal, inputClass } from "./ui";
 
 const chip = "h-10 shrink-0 rounded-full px-4 text-sm font-semibold transition";
 
+/** The chips bar: every kind of movement, plus two shortcuts that look across kinds. */
+type LedgerFilter = LedgerKind | "refunds" | "cancelled" | null;
+
+const isLedgerKind = (f: LedgerFilter): f is LedgerKind =>
+  f !== null && f !== "refunds" && f !== "cancelled";
+
+/** Order: Όλα, Πώληση, Επιστροφές, Ακυρώσεις, then the remaining kinds. */
+const FILTERS: LedgerFilter[] = [
+  null,
+  "sale",
+  "refunds",
+  "cancelled",
+  ...LEDGER_KINDS.filter((k) => k !== "sale"),
+];
+
+const filterLabel = (f: LedgerFilter): string =>
+  f === null
+    ? "Όλα"
+    : f === "refunds"
+      ? "Επιστροφές"
+      : f === "cancelled"
+        ? "Ακυρώσεις"
+        : LEDGER_FILTER_LABEL[f];
+
+/** A refund is a receipt with a returned line or a negative total. */
+const isRefund = (e: LedgerEntry) =>
+  e.source === "receipt" && (e.amount < 0 || e.lines.some((l) => l.refund));
+
 /** Every receipt and cash movement of one day, with return and cancel on each. */
 export function PastTransactionsModal({ onClose }: { onClose: () => void }) {
   const state = usePos();
   const [day, setDay] = useState(() => dayKey(new Date().toISOString()));
-  const [kind, setKind] = useState<LedgerKind | null>(null);
+  const [kind, setKind] = useState<LedgerFilter>(null);
   const [text, setText] = useState("");
   /** The entry whose cancel button was tapped once and waits for the second tap. */
   const [confirming, setConfirming] = useState<string | null>(null);
-  const list = ledgerOfDay(state, { day, text, ...(kind ? { kind } : {}) });
+  const byDay = ledgerOfDay(state, { day, text, ...(isLedgerKind(kind) ? { kind } : {}) });
+  const list =
+    kind === "refunds"
+      ? byDay.filter(isRefund)
+      : kind === "cancelled"
+        ? byDay.filter((e) => e.voided === true)
+        : byDay;
 
   const guard = (action: () => void) => {
     try {
@@ -60,7 +94,12 @@ export function PastTransactionsModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal title="Προηγούμενες Συναλλαγές" onClose={onClose} wide>
+    <Modal
+      title="Προηγούμενες Συναλλαγές"
+      onClose={onClose}
+      wide
+      maxWidthClass="sm:max-w-[920px]"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="date"
@@ -87,8 +126,8 @@ export function PastTransactionsModal({ onClose }: { onClose: () => void }) {
           {list.length} {list.length === 1 ? "κίνηση" : "κινήσεις"}
         </span>
       </div>
-      <div className="mt-2 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-        {[null, ...LEDGER_KINDS].map((k) => (
+      <div className="mt-2 flex flex-wrap gap-2">
+        {FILTERS.map((k) => (
           <button
             key={k ?? "all"}
             type="button"
@@ -99,7 +138,7 @@ export function PastTransactionsModal({ onClose }: { onClose: () => void }) {
               kind === k ? "bg-primary text-primary-foreground" : "bg-muted hover:bg-accent",
             )}
           >
-            {k ? LEDGER_FILTER_LABEL[k] : "Όλα"}
+            {filterLabel(k)}
           </button>
         ))}
       </div>
@@ -138,9 +177,9 @@ export function PastTransactionsModal({ onClose }: { onClose: () => void }) {
                 {e.source === "movement" ? (
                   <p className="mt-1 text-sm text-muted-foreground">{e.reason}</p>
                 ) : (
-                  <ul className="mt-1 text-xs leading-snug text-muted-foreground">
+                  <ul className="mt-1.5 space-y-0.5 text-base leading-snug font-medium text-foreground">
                     {e.lines.map((l) => (
-                      <li key={`${l.productId}-${l.refund ? "r" : "s"}`} className="truncate">
+                      <li key={`${l.productId}-${l.refund ? "r" : "s"}`} className="break-words">
                         • {l.refund && "Επιστροφή "}
                         {l.name} × {l.qty} ({formatMoney(l.price)})
                       </li>

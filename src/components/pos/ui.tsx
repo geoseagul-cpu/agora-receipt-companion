@@ -85,11 +85,14 @@ export function Modal({
   onClose,
   children,
   wide = false,
+  maxWidthClass,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  /** Overrides the width, e.g. "sm:max-w-[920px]". Without it: wide = max-w-3xl, else max-w-md. */
+  maxWidthClass?: string;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -111,7 +114,7 @@ export function Modal({
         onClick={(e) => e.stopPropagation()}
         className={cn(
           "flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-card text-card-foreground shadow-2xl sm:rounded-2xl",
-          wide ? "sm:max-w-3xl" : "sm:max-w-md",
+          maxWidthClass ?? (wide ? "sm:max-w-3xl" : "sm:max-w-md"),
         )}
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3">
