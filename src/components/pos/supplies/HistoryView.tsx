@@ -26,6 +26,7 @@ import { formatDate, formatMoney, formatTime, supplierOptions } from "@/lib/pos/
 import { usePos, updatePos } from "@/lib/pos/store";
 import type { PurchaseOrder, SupplyDoc, SupplyDocType } from "@/lib/pos/types";
 import { Btn, Field, Modal, downloadCsv, inputClass } from "../ui";
+import { SupplyDocEditModal } from "./SupplyDocEditModal";
 import type { SuppliesViewProps } from "./shared";
 
 /* ------------------------------------------------------------------ */
@@ -118,6 +119,7 @@ export function HistoryView({ onNavigate }: SuppliesViewProps) {
   const [viewDoc, setViewDoc] = useState<SupplyDoc | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseOrder | null>(null);
   const [voidTarget, setVoidTarget] = useState<SupplyDoc | null>(null);
+  const [editDoc, setEditDoc] = useState<SupplyDoc | null>(null);
 
   const supplierChoices = useMemo(() => {
     const set = new Set<string>(supplierOptions(state));
@@ -535,6 +537,15 @@ export function HistoryView({ onNavigate }: SuppliesViewProps) {
                           </Btn>
                           {!voided && (
                             <Btn
+                              variant="outline"
+                              className="min-h-[44px] gap-2"
+                              onClick={() => setEditDoc(d)}
+                            >
+                              <Pencil className="h-5 w-5" aria-hidden /> Διόρθωση
+                            </Btn>
+                          )}
+                          {!voided && (
+                            <Btn
                               variant="danger"
                               className="min-h-[44px] gap-2"
                               onClick={() => setVoidTarget(d)}
@@ -559,8 +570,13 @@ export function HistoryView({ onNavigate }: SuppliesViewProps) {
           doc={viewDoc}
           onClose={() => setViewDoc(null)}
           onVoid={() => setVoidTarget(viewDoc)}
+          onEdit={() => {
+            setEditDoc(viewDoc);
+            setViewDoc(null);
+          }}
         />
       )}
+      {editDoc && <SupplyDocEditModal doc={editDoc} onClose={() => setEditDoc(null)} />}
 
       {deleteTarget && (
         <ConfirmModal
@@ -675,10 +691,12 @@ function DocModal({
   doc,
   onClose,
   onVoid,
+  onEdit,
 }: {
   doc: SupplyDoc;
   onClose: () => void;
   onVoid: () => void;
+  onEdit: () => void;
 }) {
   const state = usePos();
   const voided = Boolean(doc.voidedAt);
@@ -782,6 +800,11 @@ function DocModal({
           >
             <Download className="h-5 w-5" aria-hidden /> Εξαγωγή CSV
           </Btn>
+          {!voided && (
+            <Btn variant="outline" className="min-h-[48px] gap-2" onClick={onEdit}>
+              <Pencil className="h-5 w-5" aria-hidden /> Διόρθωση
+            </Btn>
+          )}
           {!voided && (
             <Btn variant="danger" className="min-h-[48px] gap-2" onClick={onVoid}>
               <Ban className="h-5 w-5" aria-hidden /> Ακύρωση
