@@ -1,4 +1,4 @@
-import { ChevronRight, Download } from "lucide-react";
+import { ChevronRight, Download, FolderTree } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@/lib/pos/logic";
 import { usePos } from "@/lib/pos/store";
 import type { StockTake } from "@/lib/pos/types";
+import { CategoriesModal } from "./CategoriesModal";
 import { Btn, Modal, downloadCsv } from "./ui";
 
 const VIEWS = [
@@ -60,6 +61,7 @@ function StockView() {
   const report = useMemo(() => stockByCategory(state), [state]);
   const { rows, total } = report;
   const margin = stockMargin(total);
+  const [managingCategories, setManagingCategories] = useState(false);
 
   const exportFile = () => {
     const now = new Date().toISOString();
@@ -70,9 +72,14 @@ function StockView() {
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-extrabold">Απόθεμα καταστήματος</h1>
-        <Btn variant="outline" size="lg" onClick={exportFile} disabled={rows.length === 0}>
-          <Download className="size-5" /> Εξαγωγή σε Excel
-        </Btn>
+        <div className="flex flex-wrap items-center gap-2">
+          <Btn variant="outline" size="lg" onClick={() => setManagingCategories(true)}>
+            <FolderTree className="size-5" /> Διαχείριση Κατηγοριών
+          </Btn>
+          <Btn variant="outline" size="lg" onClick={exportFile} disabled={rows.length === 0}>
+            <Download className="size-5" /> Εξαγωγή σε Excel
+          </Btn>
+        </div>
       </div>
 
       <div className={TABLE_BOX}>
@@ -143,6 +150,7 @@ function StockView() {
       <p className="text-sm text-muted-foreground">
         Τα προϊόντα με αρνητικό στοκ μετράνε ως μηδέν. Η αξία λιανικής είναι με ΦΠΑ.
       </p>
+      {managingCategories && <CategoriesModal onClose={() => setManagingCategories(false)} />}
     </>
   );
 }

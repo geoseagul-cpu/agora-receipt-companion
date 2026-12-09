@@ -1,4 +1,4 @@
-import { Download, FileUp, Layers, Plus, Trash2, X } from "lucide-react";
+import { Download, FileUp, FolderTree, Layers, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -26,6 +26,7 @@ import {
   shareOrDownloadJson,
 } from "@/lib/pos/scannerSync";
 import { ScannerTransferTools } from "./scanner/ScannerTransferTools";
+import { CategoriesModal } from "./CategoriesModal";
 import { ImportDialog } from "./ImportDialog";
 import { QuickGroupsModal } from "./QuickGroupsModal";
 import { Btn, Modal, TILE_CLASS, inputClass } from "./ui";
@@ -51,6 +52,7 @@ export function ProductsTab() {
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   const [importing, setImporting] = useState(false);
   const [managingGroups, setManagingGroups] = useState(false);
+  const [managingCategories, setManagingCategories] = useState(false);
 
   const categoryName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const sortedCategories = useMemo(
@@ -107,6 +109,9 @@ export function ProductsTab() {
         </Btn>
         <Btn variant="outline" onClick={() => setManagingGroups(true)}>
           <Layers className="size-5" /> Συντομεύσεις Ταμείου
+        </Btn>
+        <Btn variant="outline" onClick={() => setManagingCategories(true)}>
+          <FolderTree className="size-5" /> Κατηγορίες
         </Btn>
       </div>
 
@@ -247,6 +252,7 @@ export function ProductsTab() {
       )}
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {managingGroups && <QuickGroupsModal onClose={() => setManagingGroups(false)} />}
+      {managingCategories && <CategoriesModal onClose={() => setManagingCategories(false)} />}
     </div>
   );
 }
