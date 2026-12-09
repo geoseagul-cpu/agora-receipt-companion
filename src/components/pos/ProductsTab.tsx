@@ -1,4 +1,4 @@
-import { Download, FileUp, FolderTree, Layers, Plus, Trash2, X } from "lucide-react";
+import { Download, FileUp, FolderTree, Layers, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ import { ScannerTransferTools } from "./scanner/ScannerTransferTools";
 import { CategoriesModal } from "./CategoriesModal";
 import { ImportDialog } from "./ImportDialog";
 import { QuickGroupsModal } from "./QuickGroupsModal";
+import { ResetTestTransactionsModal } from "./ResetTestTransactionsModal";
 import { Btn, Modal, TILE_CLASS, inputClass } from "./ui";
 
 const STOCK_FILTERS: { id: StockFilter; label: string }[] = [
@@ -53,6 +54,7 @@ export function ProductsTab() {
   const [importing, setImporting] = useState(false);
   const [managingGroups, setManagingGroups] = useState(false);
   const [managingCategories, setManagingCategories] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   const categoryName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const sortedCategories = useMemo(
@@ -112,6 +114,13 @@ export function ProductsTab() {
         </Btn>
         <Btn variant="outline" onClick={() => setManagingCategories(true)}>
           <FolderTree className="size-5" /> Κατηγορίες
+        </Btn>
+        <Btn
+          variant="outline"
+          className="border-destructive/40 text-destructive hover:bg-destructive/10"
+          onClick={() => setResetModalOpen(true)}
+        >
+          <RotateCcw className="size-5" /> Μηδενισμός Δοκιμών
         </Btn>
       </div>
 
@@ -253,6 +262,7 @@ export function ProductsTab() {
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {managingGroups && <QuickGroupsModal onClose={() => setManagingGroups(false)} />}
       {managingCategories && <CategoriesModal onClose={() => setManagingCategories(false)} />}
+      {resetModalOpen && <ResetTestTransactionsModal onClose={() => setResetModalOpen(false)} />}
     </div>
   );
 }
