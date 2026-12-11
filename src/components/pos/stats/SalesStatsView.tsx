@@ -5,6 +5,7 @@ import { usePos } from "@/lib/pos/store";
 import {
   type StatsPeriod,
   buildGreekCsv,
+  computeFiveMinuteBreakdown,
   computeSalesAnalytics,
   formatGreekDecimal,
   getPeriodRange,
@@ -32,6 +33,7 @@ export function SalesStatsView({
   const [turnoverExpanded, setTurnoverExpanded] = useState(false);
   const [profitExpanded, setProfitExpanded] = useState(false);
   const [topSortBy, setTopSortBy] = useState<"turnover" | "qty">("turnover");
+  const [selectedHour, setSelectedHour] = useState<number | null>(null);
 
   const range = useMemo(
     () => getPeriodRange(period, customFrom, customTo),
@@ -65,6 +67,31 @@ export function SalesStatsView({
     if (maxHourlyTurnover <= 0) return null;
     return hourly.reduce((best, cur) => (cur.grossTurnover > best.grossTurnover ? cur : best));
   }, [hourly, maxHourlyTurnover]);
+
+  const fiveMinuteBuckets = useMemo(() => {
+    if (selectedHour === null) return [];
+    return computeFiveMinuteBreakdown(state, range, selectedHour, shiftIdFilter);
+  }, [state, range, selectedHour, shiftIdFilter]);
+
+  const maxFiveMinuteTurnover = useMemo(() => {
+    let max = 0;
+    for (const b of fiveMinuteBuckets) {
+      if (b.grossTurnover > max) max = b.grossTurnover;
+    }
+    return max;
+  }, [fiveMinuteBuckets]);
+
+  const peakFiveMinute = useMemo(() => {
+    if (maxFiveMinuteTurnover <= 0 || fiveMinuteBuckets.length === 0) return null;
+    return fiveMinuteBuckets.reduce((best, cur) =>
+      cur.grossTurnover > best.grossTurnover ? cur : best,
+    );
+  }, [fiveMinuteBuckets, maxFiveMinuteTurnover]);
+
+  const selectedHourSummary = useMemo(() => {
+    if (selectedHour === null) return null;
+    return hourly.find((h) => h.hour === selectedHour) ?? null;
+  }, [hourly, selectedHour]);
 
   // CSV Exports
   const handleExportTurnoverCsv = () => {
@@ -139,6 +166,9 @@ export function SalesStatsView({
     setCustomFrom(nextRange.from);
     setCustomTo(nextRange.to);
   };
+
+  const prevHour = selectedHour !== null ? (selectedHour + 23) % 24 : 0;
+  const nextHour = selectedHour !== null ? (selectedHour + 1) % 24 : 0;
 
   return (
     <div className="flex flex-col gap-5">
@@ -243,14 +273,14 @@ export function SalesStatsView({
                 </div>
               </div>
               <div>
-                <div className="text-muted-foreground">Σύνολο Φ.Π.Α.</div>
+                <div className="text-muted-foreground">Φ.Π.Α.</div>
                 <div className="mt-0.5 font-bold text-foreground tabular-nums">
                   {formatMoney(totals.vatAmount)}
                 </div>
               </div>
               <div>
-                <div className="text-muted-foreground">Μ.Ο. ανά ημέρα</div>
-                <div className="mt-0.5 font-bold text-tile-yellow  tabular-nums">
+                <div className="text-muted-foreground">Μ.Ο. / Ημέρα</div>
+                <div className="mt-0.5 font-bold text-foreground tabular-nums">
                   {formatMoney(totals.dailyAverageGross)}
                 </div>
               </div>
@@ -278,7 +308,7 @@ export function SalesStatsView({
                         <th className="px-3 py-2 text-right">Τζίρος με ΦΠΑ</th>
                         <th className="px-3 py-2 text-right">ΦΠΑ</th>
                         <th className="px-3 py-2 text-right">Τζίρος χωρίς ΦΠΑ</th>
-                        <th className="px-3 py-2 text-right">Μ.Ο./Ημέρα</th>
+                        <th className="px-3 py-2 text-right">Μ.Ο. / Ημέρα</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border tabular-nums">
@@ -499,122 +529,228 @@ export function SalesStatsView({
             </Btn>
           </div>
 
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-border bg-muted/40 font-semibold uppercase text-muted-foreground">
-                  <th className="px-3 py-2.5">Κατηγορία</th>
-                  <th className="px-2.5 py-2.5 text-right">Φ.Π.Α.</th>
-                  <th className="px-2.5 py-2.5 text-right">Κόστος με ΦΠΑ</th>
-                  <th className="px-2.5 py-2.5 text-right">Τεμάχια</th>
-                  <th className="px-2.5 py-2.5 text-right">Τζίρος</th>
-                  <th className="px-2.5 py-2.5 text-right">Κέρδος χ. ΦΠΑ</th>
-                  <th className="px-2.5 py-2.5 text-right">Κέρδος μ. ΦΠΑ</th>
-                  <th className="px-3 py-2.5 text-right">% Κέρδος</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border tabular-nums">
-                {categories.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
-                      Δεν υπάρχουν δεδομένα κατηγοριών για το επιλεγμένο διάστημα.
-                    </td>
+          <div className="mt-3 flex-1 overflow-x-auto">
+            {categories.length === 0 ? (
+              <div className="py-10 text-center text-sm text-muted-foreground">
+                Δεν υπάρχουν δεδομένα κατηγοριών στο επιλεγμένο διάστημα.
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border bg-muted/50 font-semibold text-muted-foreground">
+                    <th className="px-3 py-2.5">Κατηγορία</th>
+                    <th className="px-3 py-2.5 text-right">ΦΠΑ</th>
+                    <th className="px-3 py-2.5 text-right">Κόστος</th>
+                    <th className="px-3 py-2.5 text-right">Τεμ.</th>
+                    <th className="px-3 py-2.5 text-right">Τζίρος</th>
+                    <th className="px-3 py-2.5 text-right">Κέρδος (καθ.)</th>
+                    <th className="px-3 py-2.5 text-right">Κέρδος (μεικ.)</th>
+                    <th className="px-3 py-2.5 text-right">% Κέρδος</th>
                   </tr>
-                ) : (
-                  categories.map((cat) => (
+                </thead>
+                <tbody className="divide-y divide-border tabular-nums">
+                  {categories.map((cat) => (
                     <tr key={`${cat.category}-${cat.vatRate}`} className="hover:bg-muted/30">
                       <td className="px-3 py-2.5 font-semibold text-foreground">{cat.category}</td>
-                      <td className="px-2.5 py-2.5 text-right text-muted-foreground">
+                      <td className="px-3 py-2.5 text-right text-muted-foreground">
                         {cat.vatRate}%
                       </td>
-                      <td className="px-2.5 py-2.5 text-right">{formatMoney(cat.costGross)}</td>
-                      <td className="px-2.5 py-2.5 text-right font-medium">{cat.qty}</td>
-                      <td className="px-2.5 py-2.5 text-right font-bold text-foreground">
+                      <td className="px-3 py-2.5 text-right">{formatMoney(cat.costGross)}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold">{cat.qty}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-foreground">
                         {formatMoney(cat.grossTurnover)}
                       </td>
-                      <td className="px-2.5 py-2.5 text-right">{formatMoney(cat.profitNet)}</td>
-                      <td className="px-2.5 py-2.5 text-right font-semibold text-pay-cash ">
+                      <td className="px-3 py-2.5 text-right">{formatMoney(cat.profitNet)}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold text-pay-cash">
                         {formatMoney(cat.profitGross)}
                       </td>
                       <td className="px-3 py-2.5 text-right font-semibold">
                         {formatGreekDecimal(cat.profitPercent)}%
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 4. Bottom Section: 24-hour Hourly Chart & Store Metrics */}
+      {/* 4. Bottom Section: Hourly / 5-Minute Sales Breakdown & Store Metrics */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Left Panel: 24-hour Hourly Chart (7 cols) */}
+        {/* Left Panel: Πωλήσεις ανά Ώρα / 5λεπτο (7 cols) */}
         <div className="flex flex-col justify-between min-w-0 py-4 xl:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-            <div>
-              <h3 className="text-base font-bold text-foreground">
-                Ωριαία Κατανομή Πωλήσεων (24ωρο)
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Ώρες αιχμής καταστήματος (00:00 – 23:00)
-              </p>
-            </div>
-            {peakHour && (
-              <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                Αιχμή: {peakHour.label} ({formatMoney(peakHour.grossTurnover)})
-              </span>
-            )}
-          </div>
-
-          <div className="mt-4 overflow-x-auto pb-1">
-            <div className="flex h-48 min-w-[540px] items-end gap-1.5 border-b border-border px-1 pt-6">
-              {hourly.map((bucket) => {
-                const heightPct =
-                  maxHourlyTurnover > 0
-                    ? Math.max(
-                        bucket.grossTurnover > 0 ? 6 : 0,
-                        Math.round((bucket.grossTurnover / maxHourlyTurnover) * 100),
-                      )
-                    : 0;
-                const isPeak = peakHour && peakHour.hour === bucket.hour;
-
-                return (
-                  <div
-                    key={bucket.hour}
-                    className="group relative flex h-full flex-1 flex-col items-center justify-end"
-                    title={`${bucket.label} — Τζίρος: ${formatMoney(bucket.grossTurnover)} (${bucket.transactionsCount} συναλλαγές)`}
-                  >
-                    {bucket.grossTurnover > 0 && (
-                      <div className="pointer-events-none absolute -top-5 hidden whitespace-nowrap rounded bg-foreground px-1.5 py-0.5 text-[10px] font-bold text-background shadow-xs group-hover:block">
-                        {formatMoney(bucket.grossTurnover)}
-                      </div>
-                    )}
-
-                    <div
-                      className={`w-full rounded-t-md transition-all ${
-                        isPeak
-                          ? "bg-tile-yellow"
-                          : bucket.grossTurnover > 0
-                            ? "bg-primary/80 group-hover:bg-primary"
-                            : "bg-muted/40"
-                      }`}
-                      style={{ height: `${heightPct || 2}%` }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-1.5 flex min-w-[540px] items-center justify-between px-1 text-[10px] font-medium text-muted-foreground">
-              {hourly.map((bucket) => (
-                <div key={bucket.hour} className="flex-1 text-center">
-                  {bucket.hour % 2 === 0 ? String(bucket.hour).padStart(2, "0") : ""}
+          {selectedHour === null ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-foreground">Πωλήσεις ανά Ώρα</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Ώρες αιχμής καταστήματος (00:00 – 23:00) • Πατήστε σε μια ώρα για ανάλυση ανά
+                    5λεπτο
+                  </p>
                 </div>
-              ))}
-            </div>
-          </div>
+
+                {peakHour && (
+                  <span className="rounded-full border border-tile-yellow/35 bg-tile-yellow/15 px-3 py-1 text-xs font-semibold text-tile-yellow">
+                    Αιχμή: {peakHour.label} ({formatMoney(peakHour.grossTurnover)})
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-4 overflow-x-auto pb-1">
+                <div className="flex h-48 min-w-[540px] items-end gap-1.5 border-b border-border px-1 pt-6">
+                  {hourly.map((bucket) => {
+                    const heightPct =
+                      maxHourlyTurnover > 0
+                        ? Math.max(
+                            bucket.grossTurnover > 0 ? 6 : 0,
+                            Math.round((bucket.grossTurnover / maxHourlyTurnover) * 100),
+                          )
+                        : 0;
+                    const isPeak = peakHour && peakHour.hour === bucket.hour;
+
+                    return (
+                      <div
+                        key={bucket.hour}
+                        onClick={() => setSelectedHour(bucket.hour)}
+                        className="group relative flex h-full flex-1 cursor-pointer flex-col items-center justify-end"
+                        title={`${bucket.label} — Τζίρος: ${formatMoney(bucket.grossTurnover)} (${bucket.transactionsCount} συναλλαγές)`}
+                      >
+                        {bucket.grossTurnover > 0 && (
+                          <div className="pointer-events-none absolute -top-5 hidden whitespace-nowrap rounded bg-foreground px-1.5 py-0.5 text-[10px] font-bold text-background shadow-xs group-hover:block">
+                            {formatMoney(bucket.grossTurnover)}
+                          </div>
+                        )}
+
+                        <div
+                          className={`w-full rounded-t-md transition-all ${
+                            isPeak
+                              ? "bg-tile-yellow"
+                              : bucket.grossTurnover > 0
+                                ? "bg-primary/80 group-hover:bg-primary"
+                                : "bg-muted/40 group-hover:bg-muted/70"
+                          }`}
+                          style={{ height: `${heightPct || 2}%` }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1.5 flex min-w-[540px] items-center justify-between px-1 text-[10px] font-medium text-muted-foreground">
+                  {hourly.map((bucket) => (
+                    <div key={bucket.hour} className="flex-1 text-center">
+                      {bucket.hour % 2 === 0 ? String(bucket.hour).padStart(2, "0") : ""}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-foreground">
+                    Ανάλυση Ώρας: {String(selectedHour).padStart(2, "0")}:00 –{" "}
+                    {String((selectedHour + 1) % 24).padStart(2, "0")}:00
+                  </h3>
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Σύνολο ώρας:{" "}
+                    <span className="font-bold text-foreground">
+                      {formatMoney(selectedHourSummary?.grossTurnover ?? 0)}
+                    </span>{" "}
+                    ({selectedHourSummary?.transactionsCount ?? 0} συναλλαγές)
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {peakFiveMinute && (
+                    <span className="rounded-full border border-tile-yellow/35 bg-tile-yellow/15 px-2.5 py-1 text-xs font-semibold text-tile-yellow">
+                      Αιχμή: {peakFiveMinute.label} ({formatMoney(peakFiveMinute.grossTurnover)})
+                    </span>
+                  )}
+
+                  <Btn
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={() => setSelectedHour(prevHour)}
+                  >
+                    ← {String(prevHour).padStart(2, "0")}:00
+                  </Btn>
+
+                  <Btn
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={() => setSelectedHour(nextHour)}
+                  >
+                    {String(nextHour).padStart(2, "0")}:00 →
+                  </Btn>
+
+                  <Btn
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    onClick={() => setSelectedHour(null)}
+                    className="font-semibold"
+                  >
+                    ✕ Όλο το 24ωρο
+                  </Btn>
+                </div>
+              </div>
+
+              <div className="mt-4 overflow-x-auto pb-1">
+                <div className="flex h-48 min-w-[540px] items-end gap-2 border-b border-border px-1 pt-6">
+                  {fiveMinuteBuckets.map((bucket) => {
+                    const heightPct =
+                      maxFiveMinuteTurnover > 0
+                        ? Math.max(
+                            bucket.grossTurnover > 0 ? 6 : 0,
+                            Math.round((bucket.grossTurnover / maxFiveMinuteTurnover) * 100),
+                          )
+                        : 0;
+                    const isPeak =
+                      peakFiveMinute && peakFiveMinute.minuteStart === bucket.minuteStart;
+
+                    return (
+                      <div
+                        key={bucket.minuteStart}
+                        className="group relative flex h-full flex-1 flex-col items-center justify-end"
+                        title={`${bucket.label} — Τζίρος: ${formatMoney(bucket.grossTurnover)} (${bucket.transactionsCount} συναλλαγές)`}
+                      >
+                        {bucket.grossTurnover > 0 && (
+                          <div className="pointer-events-none absolute -top-5 hidden whitespace-nowrap rounded bg-foreground px-1.5 py-0.5 text-[10px] font-bold text-background shadow-xs group-hover:block">
+                            {formatMoney(bucket.grossTurnover)}
+                          </div>
+                        )}
+
+                        <div
+                          className={`w-full rounded-t-md transition-all ${
+                            isPeak
+                              ? "bg-tile-yellow"
+                              : bucket.grossTurnover > 0
+                                ? "bg-primary/80 group-hover:bg-primary"
+                                : "bg-muted/40"
+                          }`}
+                          style={{ height: `${heightPct || 2}%` }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1.5 flex min-w-[540px] items-center justify-between px-1 text-[10px] font-medium text-muted-foreground tabular-nums">
+                  {fiveMinuteBuckets.map((bucket) => (
+                    <div key={bucket.minuteStart} className="flex-1 text-center">
+                      :{String(bucket.minuteStart).padStart(2, "0")}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Right Panel: Store Metrics (5 cols) */}
