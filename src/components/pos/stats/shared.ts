@@ -68,6 +68,14 @@ export interface HourlyBucket {
   transactionsCount: number;
 }
 
+export interface FiveMinuteBucket {
+  minuteStart: number; // 0, 5, 10 ... 55
+  label: string; // e.g. "14:05"
+  shortLabel: string; // e.g. ":05"
+  grossTurnover: number;
+  transactionsCount: number;
+}
+
 export function toLocalDateKey(dateInput: Date | string): string {
   const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
   if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
@@ -376,4 +384,68 @@ export function computeSalesAnalytics(
     categories,
     hourly,
   };
+}
+
+/**
+ * Splits one hour of the sales chart into twelve 5-minute buckets.
+ *
+ * It uses the same rules as the hourly chart in computeSalesAnalytics: cancelled
+ * and waste receipts are skipped, the shift filter compares closedAt with the
+ * selected Z report, dates are compared by local calendar day, and refund lines
+ * are subtracted. When the range covers several days, the same hour of every
+ * day is added together, exactly like the hourly chart does.
+ */
+export function computeFiveMinuteBreakdown(
+  state: PosState,
+  range: DateRange,
+  hour: number,
+  shiftIdFilter?: string | null,
+): FiveMinuteBucket[] {
+  const hourLabel = String(hour).padStart(2, "0");
+  const buckets: FiveMinuteBucket[] = Array.from({ length: 12 }, (_, slot) => {
+    const minuteStart = slot * 5;
+    const minuteLabel = String(minuteStart).padStart(2, "0");
+    return {
+      minuteStart,
+      label: `${hourLabel}:${minuteLabel}`,
+      shortLabel: `:${minuteLabel}`,
+      grossTurnover: 0,
+      transactionsCount: 0,
+    };
+  });
+
+  const shiftReport = shiftIdFilter
+    ? state.zReports?.find((r) => r.id === shiftIdFilter)
+    : undefined;
+
+  for (const receipt of state.receipts) {
+    if (!isValidSaleReceipt(receipt)) continue;
+
+    if (shiftIdFilter) {
+      if (!shiftReport || receipt.closedAt !== shiftReport.closedAt) continue;
+    }
+
+    const dt = new Date(receipt.createdAt);
+    if (Number.isNaN(dt.getTime())) continue;
+
+    const dayKey = toLocalDateKey(dt);
+    if (dayKey < range.from || dayKey > range.to) continue;
+
+    if (dt.getHours() !== hour) continue;
+
+    const slotIdx = Math.min(11, Math.floor(dt.getMinutes() / 5));
+    const bucket = buckets[slotIdx];
+    if (!bucket) continue;
+
+    let receiptGrossSum = 0;
+    for (const line of receipt.lines) {
+      const qty = line.refund ? -line.qty : line.qty;
+      receiptGrossSum = round2(receiptGrossSum + round2(line.price * qty));
+    }
+
+    bucket.grossTurnover = round2(bucket.grossTurnover + receiptGrossSum);
+    bucket.transactionsCount += 1;
+  }
+
+  return buckets;
 }
